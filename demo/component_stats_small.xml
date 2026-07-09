@@ -1,0 +1,32 @@
+<View>
+  <Panel id="background" position="0,0,0,0" size="0,0,353,296" texture="gui_stats_frame_small.png">
+    <Panel id="healthRow" position="0,0,0,0" size="0,0,351,42">
+      <Text id="healthName" position="0,0,0,0" size="1,1,0,0" text="Health" color="200,200,128,255"/>
+      <Text id="healthValue" position="0,0,0,0" size="1,1,0,0" textAlign="RIGHT" text="{$.stats.health}" color="200,200,128,255"/>
+    </Panel>
+    <Panel id="attackRow" position="0,0,0,43" size="0,0,351,42">
+      <Text id="attackName" position="0,0,0,0" size="1,1,0,0" text="Attack" color="200,200,128,255"/>
+      <Text id="attackValue" position="0,0,0,0" size="1,1,0,0" textAlign="RIGHT" text="{$.stats.attack}" color="200,200,128,255"/>
+    </Panel>
+    <Panel id="defenseRow" position="0,0,0,86" size="0,0,351,42">
+      <Text id="defenseName" position="0,0,0,0" size="1,1,0,0" text="Defense" color="200,200,128,255"/>
+      <Text id="defenseValue" position="0,0,0,0" size="1,1,0,0" textAlign="RIGHT" text="{$.stats.defense}" color="200,200,128,255"/>
+    </Panel>
+    <Panel id="speedRow" position="0,0,0,127" size="0,0,351,42">
+      <Text id="speedName" position="0,0,0,0" size="1,1,0,0" text="Speed" color="200,200,128,255"/>
+      <Text id="speedValue" position="0,0,0,0" size="1,1,0,0" textAlign="RIGHT" text="{$.stats.speed}" color="200,200,128,255"/>
+    </Panel>
+    <Panel id="specialAttackRow" position="0,0,0,165" size="0,0,351,42">
+      <Text id="specialAttackName" position="0,0,0,0" size="1,1,0,0" text="Sp. Atk" color="200,200,128,255"/>
+      <Text id="specialAttackValue" position="0,0,0,0" size="1,1,0,0" textAlign="RIGHT" text="{$.stats.specialAttack}" color="200,200,128,255"/>
+    </Panel>
+    <Panel id="specialDefenseRow" position="0,0,0,208" size="0,0,351,42">
+      <Text id="specialDefenseName" position="0,0,0,0" size="1,1,0,0" text="Sp. Def" color="200,200,128,255"/>
+      <Text id="specialDefenseValue" position="0,0,0,0" size="1,1,0,0" textAlign="RIGHT" text="{$.stats.specialDefense}" color="200,200,128,255"/>
+    </Panel>
+    <Panel id="luckRow" position="0,0,0,249" size="0,0,351,42">
+      <Text id="luckName" position="0,0,0,0" size="1,1,0,0" text="Luck" color="200,200,128,255"/>
+      <Text id="luckValue" position="0,0,0,0" size="1,1,0,0" textAlign="RIGHT" text="{$.stats.luck}" color="200,200,128,255"/>
+    </Panel>
+  </Panel>
+</View>

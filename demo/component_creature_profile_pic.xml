@@ -1,0 +1,7 @@
+<View>
+  <Panel id="bg" position="0,0,0,0" size="0,0,358,128" texture="gui_creature_profile_backdrop.png">
+    <Panel id="sprite" position="0,0,12,14" size="0,0,106,104" texture="{$.sprite}"/>
+    <Text id="name" position="0,0,134,84" size="0,0,100,32" text="{$.name}" color="255,255,255,255" fontSize="24"/>
+    <Text id="level" position="0,0,128,48" size="0,0,100,32" text="Lv. {$.level}" color="199,199,199,255"/>
+  </Panel>
+</View>

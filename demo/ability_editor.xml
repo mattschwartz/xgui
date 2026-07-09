@@ -1,0 +1,16 @@
+<View controller="ability_editor_controller.lua">
+  <Panel id="background" position="0,0,0,0" size="1,1,0,0" backgroundColor="0,0,0,255" texture="gui_ability_editor_backdrop.png">
+    <Component id="profilePic" src="component_creature_profile_pic.xml" position="0,0,26,57" size="0,0,100,100" data="{$.selectedCreature}"/>
+    <Panel id="abilityContainer" position="0,0,26,200" size="1,1,0,0">
+      <GridLayout rows="4" columns="1" dataCollection="{$.selectedCreature.abilities}" gutter="8,8" cellSize="0,0,358,48">
+        <Component id="abilityRow" src="gui_ability_row.xml" data="{.}"/>
+      </GridLayout>
+    </Panel>
+    <Component id="stats" src="component_stats_small.xml" position="0,0,26,433" size="0,0,100,100" data="{$.selectedCreature}"/>
+    <Panel id="abilityLibraryContainer" position="0,0,436,196" size="1,1,0,0">
+      <GridLayout rows="7" columns="6" dataCollection="{$.abilityLibrary}" cellSize="0,0,64,64">
+        <Component id="Component1" src="component_item_slot.xml" data="{.}"/>
+      </GridLayout>
+    </Panel>
+  </Panel>
+</View>

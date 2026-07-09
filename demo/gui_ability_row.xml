@@ -1,0 +1,6 @@
+<View controller="gui_ability_row_controller.lua">
+  <Panel id="abilityRow" position="0,0,0,0" size="0,0,358,48" texture="gui_ability_row.png" tooltip="component_ability_tooltip.xml" tooltipData="{$.tooltipData}" onMouseClicked="clicked">
+    <Text id="abilityName" position="0,0,117,8" size="1,0,0,32" text="{$.ability.name}" color="255,255,255,255"/>
+    <Panel position="0,0,59,0" size="0,0,48,48" id="sprite" texture="{$.ability.sprite}"/>
+  </Panel>
+</View>
