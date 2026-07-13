@@ -34,10 +34,20 @@ void XGUI::GUI::HandleFocus(
 	const Input& Input)
 {
 	if (!Input.IsMouseClicked()) return; // no click, no work
-	if (Input.GetMouse().Button != SDL_BUTTON_LEFT) return; // ignore non-left clicks for focus gains
 
 	shared_ptr<Element> PrevFocus = FocusedElement.lock();
 	shared_ptr<Element> NewFocus = (Hit && Hit->ReceivesFocus()) ? Hit : nullptr;
+
+	if (Input.GetMouse().Button == SDL_BUTTON_RIGHT)
+	{
+		if (PrevFocus)
+		{
+			auto& blurred = PrevFocus->GetInputHandlers().OnBlur;
+			if (blurred.has_value()) PrevFocus->Exec(blurred.value(), Input.GetMouseBox());
+		}
+		FocusedElement.reset();
+		return;
+	}
 
 	// same element, no focus lost
 	if (NewFocus == PrevFocus) return;
@@ -46,14 +56,14 @@ void XGUI::GUI::HandleFocus(
 	if (PrevFocus)
 	{
 		auto& blurred = PrevFocus->GetInputHandlers().OnBlur;
-		if (blurred.has_value()) PrevFocus->Exec(blurred.value(), Input.GetMouse());
+		if (blurred.has_value()) PrevFocus->Exec(blurred.value(), Input.GetMouseBox());
 	}
 
 	// new focus gains focus
 	if (NewFocus)
 	{
 		auto& focused = NewFocus->GetInputHandlers().OnFocus;
-		if (focused.has_value()) NewFocus->Exec(focused.value(), Input.GetMouse());
+		if (focused.has_value()) NewFocus->Exec(focused.value(), Input.GetMouseBox());
 	}
 
 	FocusedElement = NewFocus;
@@ -65,7 +75,7 @@ void XGUI::GUI::HandleMouse(shared_ptr<Element> Hit, const Input& Input)
 
 	auto tryExec = [&Input](shared_ptr<Element> el, const std::optional<string>& FnName) {
 		if (!FnName.has_value()) return;
-		el->Exec(FnName.value(), Input.GetMouse());
+		el->Exec(FnName.value(), Input.GetMouseBox());
 		};
 
 	auto Hovered = HoveredElement.lock();
@@ -85,6 +95,7 @@ void XGUI::GUI::HandleMouse(shared_ptr<Element> Hit, const Input& Input)
 
 	if (Input.IsMouseClicked())
 	{
+		//SDL_Log("Clicked on '%s'", Hit->GetId().c_str());
 		tryExec(Hit, Hit->GetInputHandlers().OnMouseClicked);
 	}
 	if (Input.MouseMoved())
@@ -97,30 +108,33 @@ void XGUI::GUI::HandleMouse(shared_ptr<Element> Hit, const Input& Input)
 
 		if (auto& tt = Hit->Tooltip)
 		{
-			// re-seat the model
-			string& ModelIndex = tt->ModelIndex;
-			if (!ModelIndex.empty())
+			// re-seat the data
+			string& DataIndex = tt->DataIndex;
+			if (!DataIndex.empty())
 			{
 				auto View = Hit->GetView();
-				sol::table Model = View->FindInModel<sol::table>(ModelIndex);
-				tt->GetView()->SetModel(Model);
+				sol::object Tbl = View->FindInModel<sol::object>(DataIndex);
 
-				if (Model.valid() && !Model.empty())
+				if (Tbl.valid())
 				{
-					Tooltip = tt;
-				}
-				else
-				{
-					auto UserDataOpt = View->FindInModel<sol::optional<sol::userdata>>(ModelIndex);
-					if (UserDataOpt.has_value())
+					if (Tbl.get_type() == sol::type::table && !Tbl.as<sol::table>().empty())
 					{
-						tt->GetView()->SetModel(*UserDataOpt);
+						tt->GetView()->SetModel(Tbl.as<sol::table>());
+						Tooltip = tt;
+					}
+					else if (Tbl.get_type() == sol::type::userdata)
+					{
+						tt->GetView()->SetModel(Tbl.as<sol::userdata>());
 						Tooltip = tt;
 					}
 					else
 					{
 						Tooltip.reset();
 					}
+				}
+				else
+				{
+					Tooltip.reset();
 				}
 			}
 			else
@@ -149,6 +163,12 @@ static XGUI::Element* GetNearestParentWithKeyHandler(XGUI::Element* Element)
 	return GetNearestParentWithKeyHandler(Element->GetParent());
 }
 
+XGUI::GUI::~GUI()
+{
+	sol::state_view lua(LuaLoader::Only().GetLuaState());
+	lua.collect_gc();
+}
+
 void XGUI::GUI::HandleInput(const Input& Input)
 {
 	// capture input changes and forward to GUI tree
@@ -162,8 +182,9 @@ void XGUI::GUI::HandleInput(const Input& Input)
 		{
 			HandleMouse(E, Input);
 			// whether or not to consume the mouse
+			bool bHoveredIntercepted = Input.MouseMoved() && HoveredElement.lock();
 			bool bClickReceived = E->GetInputHandlers().OnMouseClicked.has_value() && Input.IsMouseClicked();
-			if (E->ReceivesFocus() || E->IsModal() || E->HasTooltip() || bClickReceived)
+			if (E->IsVisible() && (E->ReceivesFocus() || E->IsModal() || E->HasTooltip() || bHoveredIntercepted || bClickReceived))
 			{
 				break;
 			}
@@ -186,7 +207,7 @@ void XGUI::GUI::HandleInput(const Input& Input)
 				if (Input.IsMouseClicked())
 				{
 					auto& blurred = focused->GetInputHandlers().OnBlur;
-					if (blurred.has_value()) focused->Exec(blurred.value(), Input.GetMouse());
+					if (blurred.has_value()) focused->Exec(blurred.value(), Input.GetMouseBox());
 					FocusedElement.reset();
 				}
 			}
@@ -202,8 +223,9 @@ void XGUI::GUI::HandleInput(const Input& Input)
 		}
 		else
 		{
-			InputTable["mouseX"] = Input.GetMouse().X;
-			InputTable["mouseY"] = Input.GetMouse().Y;
+			InputTable["mouseX"] = MouseX;
+			InputTable["mouseY"] = MouseY;
+			Root->GetView()->GetScopeContext().at("$input")->ObjectCache.clear();
 		}
 	}
 
@@ -216,7 +238,7 @@ void XGUI::GUI::HandleInput(const Input& Input)
 			auto& pressed = NearestParent->GetInputHandlers().OnKeyPressed;
 			if (pressed.has_value())
 			{
-				NearestParent->Exec(pressed.value(), "some key events");
+				NearestParent->Exec(pressed.value(), &Input);
 			}
 		}
 	}
@@ -236,12 +258,69 @@ void XGUI::GUI::HandleInput(const Input& Input)
 	}
 }
 
+static const int SCREEN_WIDTH = 1280;
+static const int SCREEN_HEIGHT = 768;
+
+static void GetBiggestSize(XGUI::Element* Node, SDL_Rect& BiggestSoFar)
+{
+	for (auto& ChildNode : Node->GetChildren())
+	{
+		SDL_Rect B = ChildNode->GetBounds();
+		if (B.x < BiggestSoFar.x) BiggestSoFar.x = B.x;
+		if (B.y < BiggestSoFar.y) BiggestSoFar.y = B.y;
+		if (B.w > BiggestSoFar.w) BiggestSoFar.w = B.w;
+		if (B.h > BiggestSoFar.h) BiggestSoFar.h = B.h;
+
+		GetBiggestSize(ChildNode.get(), BiggestSoFar);
+	}
+}
+
 void XGUI::GUI::Update(const TickArgs& Args)
 {
 	UpdateNode(*Root);
+	Root->GetView()->SetDirty(false, false);
 	if (auto tt = Tooltip.lock())
 	{
 		UpdateNode(*tt);
+
+		SDL_Rect BoundingBox{ 123456789,123456789,-123456789,-123456789 };
+
+		GetBiggestSize(tt.get(), BoundingBox);
+
+		if (auto P = tt->GetParent())
+		{
+			BoundingBox.x -= P->GetBounds().w;
+			BoundingBox.y -= P->GetBounds().h;
+		}
+
+		int X, Y;
+		if (BoundingBox.x + BoundingBox.w > SCREEN_WIDTH)
+		{
+			X = BoundingBox.x - BoundingBox.w - 16;
+		}
+		else
+		{
+			X = tt->GetBounds().x;
+		}
+		if (BoundingBox.y + BoundingBox.h > SCREEN_HEIGHT)
+		{
+			Y = BoundingBox.y - BoundingBox.h;
+		}
+		else
+		{
+			Y = tt->GetBounds().y;
+		}
+
+		tt->SetBounds(SDL_Rect{
+			X, Y,
+			BoundingBox.w,
+			BoundingBox.h
+			});
+
+		for (auto& Child : tt->GetChildren())
+		{
+			UpdateNode(*Child);
+		}
 	}
 }
 
@@ -254,7 +333,7 @@ void XGUI::GUI::Render(const Renderer& Renderer) const
 		Next.push_back(tooltip.get());
 	}
 
-	for (int Layer = 1; !Next.empty(); ++Layer)
+	for (int Layer = 0; !Next.empty(); ++Layer)
 	{
 		vector<const Element*> NewNext = Next;
 		Next.clear();
@@ -265,9 +344,37 @@ void XGUI::GUI::Render(const Renderer& Renderer) const
 	}
 }
 
+static void DirtyChildViews(XGUI::ViewHandle* DirtiedParent, XGUI::Element* Node)
+{
+	for (auto& Child : Node->GetChildren())
+	{
+		if (Child->GetView() != DirtiedParent)
+		{
+			Child->GetView()->SetDirty(true, true);
+		}
+		DirtyChildViews(DirtiedParent, Child.get());
+	}
+	if (Node->HasTooltip())
+	{
+		DirtyChildViews(DirtiedParent, Node->GetTooltip());
+	}
+}
+
 void XGUI::GUI::UpdateNode(Element& Node)
 {
 	auto& Widget = Node.GetWidget();
+	auto View = Node.GetView();
+
+	// clean the unclean!
+	if (View->IsDirty())
+	{
+		View->Refresh();
+		if (View->IsFilthy())
+		{
+			DirtyChildViews(View, &Node);
+		}
+		View->SetDirty(false, false);
+	}
 
 	Node.ApplyRuntimeBindings();
 	// recompute bounds
@@ -275,10 +382,10 @@ void XGUI::GUI::UpdateNode(Element& Node)
 	{
 		SDL_Rect ParentBounds = P->GetBounds();
 		SDL_Rect Bounds = SDL_Rect{
-			(int) (ParentBounds.x + ParentBounds.w * Widget.Position.rel1 + Widget.Position.abs1),
-			(int) (ParentBounds.y + ParentBounds.h * Widget.Position.rel2 + Widget.Position.abs2),
-			(int) (ParentBounds.w * Widget.Size.rel1 + Widget.Size.abs1),
-			(int) (ParentBounds.h * Widget.Size.rel2 + Widget.Size.abs2)
+			(int)(ParentBounds.x + ParentBounds.w * Widget.Position.rel1 + Widget.Position.abs1),
+			(int)(ParentBounds.y + ParentBounds.h * Widget.Position.rel2 + Widget.Position.abs2),
+			(int)(ParentBounds.w * Widget.Size.rel1 + Widget.Size.abs1),
+			(int)(ParentBounds.h * Widget.Size.rel2 + Widget.Size.abs2)
 		};
 
 		if (!Widget.Text.empty())
@@ -287,7 +394,7 @@ void XGUI::GUI::UpdateNode(Element& Node)
 			// todo - this doesn't work for multi-line text
 			if (Widget.TextAlign == ETextAlignment::Center)
 			{
-				Widget.TextOffsX = (int) ((Bounds.w - Width) / 2.0);
+				Widget.TextOffsX = (int)((Bounds.w - Width) / 2.0);
 			}
 			else if (Widget.TextAlign == ETextAlignment::Right)
 			{
@@ -329,6 +436,10 @@ void XGUI::GUI::UpdateNode(Element& Node)
 				Widget.TextLines = { Widget.Text };
 			}
 		}
+		else
+		{
+			Widget.TextLines.clear();
+		}
 
 		Node.SetBounds(Bounds);
 		Node.bAncestorsVisible = P->IsVisible();
@@ -347,7 +458,7 @@ void XGUI::GUI::RenderNode(const Renderer& Renderer, const Element& Node, int La
 	{
 		Next.push_back(&Node);
 	}
-	else
+	else if (Node.GetLayer() == Layer)
 	{
 		// render the Node
 		const FWidget& Child = Node.GetWidget();
@@ -530,49 +641,60 @@ void XGUI::RegisterLib(sol::state_view& lua)
 				return Scopes.at(ScopeName)->Model;
 			}
 		},
-		"getState", & ViewHandle::GetState,
-		"setState", [](ViewHandle* Self, sol::table Overrides) {
+		"patch", [](ViewHandle* Self, sol::table Overrides) {
 			if (!Self) throw sol::error("Invalid self");
 
 			// merge tables
-			sol::table State = Self->GetState();
-			for (auto& [key, value] : Overrides)
+			bool bFullRefresh = false;
+			sol::optional<sol::table> Model = Self->GetModel();
+			if (Model.has_value() && Model.value().valid())
 			{
-				State[key] = value;
+				for (auto& [key, value] : Overrides)
+				{
+					if (value.get_type() == sol::type::table || value.get_type() == sol::type::userdata)
+					{
+						bFullRefresh = true;
+					}
+					Model.value()[key] = value;
+				}
 			}
+			// clear caches
+			Self->SetDirty(true, bFullRefresh); // this feels hacky, but it optimizes a little...
 		},
+		"registerEvent", &ViewHandle::RegisterEvent,
 		"broadcast", &ViewHandle::Broadcast);
 
 	lua.new_usertype<Element>("Element",
-		"data", sol::readonly_property([](Element* Self) -> sol::optional<sol::table> {
+		// putting a readonly property on it forces sol to do __index lookups apparently
+		"getData", [](Element* Self) -> sol::optional<sol::table> {
 			if (!Self || !Self->GetView()) throw sol::error("Invalid self");
-			if (Self->GetModelIndex().empty()) return Self->GetView()->GetModel(); // todo - unless this starts getting funky...
+			if (Self->GetDataIndex().empty()) return Self->GetView()->GetModel(); // todo - unless this starts getting funky...
 
-			string ModelIndex = Self->GetModelIndex();
-			sol::table Tbl = Self->GetView()->FindInModel<sol::table>(ModelIndex);
-			if (Tbl.valid() && !Tbl.empty())
+			string DataIndex = Self->GetDataIndex();
+			//SDL_Log("Returning for index '%s'", DataIndex.c_str());
+			sol::object Tbl = Self->GetView()->FindInModel<sol::object>(DataIndex);
+
+			if (Tbl.valid())
 			{
-				return Tbl;
-			}
-			else
-			{
-				try
+				if (Tbl.get_type() == sol::type::table)
 				{
-					return Self->GetView()->FindInModel<sol::optional<sol::userdata>>(ModelIndex);
+					return Tbl.as<sol::table>();
 				}
-				catch (const sol::error& e)
+				else if (Tbl.get_type() == sol::type::userdata)
 				{
-					return sol::nullopt;
+					return Tbl.as<sol::userdata>();
 				}
 			}
-			}),
+
+			return sol::nullopt;
+		},
 		"setVisible", [](Element* Self, bool Visible) {
 			if (Self) Self->SetVisible(Visible);
 		},
-		"setText", [](Element* Self, string Text) {
+		"setText", [](Element* Self, const string& Text) {
 			if (Self) Self->SetText(Text);
 		},
-		"setTexture", [](Element* Self, string Texture) {
+		"setTexture", [](Element* Self, const string& Texture) {
 			if (Self) Self->SetTexture(Texture);
 		},
 		"setBackgroundColor", [](Element* Self, Color bg) {

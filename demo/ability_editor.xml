@@ -1,4 +1,4 @@
-<View controller="ability_editor_controller.lua">
+<View controller="ability_editor_controller.lua" scopeName="editor">
   <Panel id="background" position="0,0,0,0" size="1,1,0,0" backgroundColor="0,0,0,255" texture="gui_ability_editor_backdrop.png">
     <Component id="profilePic" src="component_creature_profile_pic.xml" position="0,0,26,57" size="0,0,100,100" data="{$.selectedCreature}"/>
     <Panel id="abilityContainer" position="0,0,26,200" size="1,1,0,0">
@@ -7,10 +7,17 @@
       </GridLayout>
     </Panel>
     <Component id="stats" src="component_stats_small.xml" position="0,0,26,433" size="0,0,100,100" data="{$.selectedCreature}"/>
-    <Panel id="abilityLibraryContainer" position="0,0,436,196" size="1,1,0,0">
+    <Panel id="abilityLibraryContainer" position="0,0,462,201" size="1,1,0,0">
       <GridLayout rows="7" columns="6" dataCollection="{$.abilityLibrary}" cellSize="0,0,64,64">
         <Component id="Component1" src="component_item_slot.xml" data="{.}"/>
       </GridLayout>
     </Panel>
+    <Panel id="creatureTabContainer" position="0,0,0,5" size="1,0,0,40">
+      <GridLayout rows="1" columns="5" cellSize="0,0,190,40" dataCollection="{$.partyCreatures}">
+        <Component id="Component2" src="component_creature_tab_button.xml" data="{.}"/>
+      </GridLayout>
+    </Panel>
   </Panel>
+  <Component id="confirmRemoveAbilityModal" src="confirm_remove_ability_modal.xml" position="0,0,0,0" size="1,1,0,0"/>
+  <Panel id="mouseFollow" position="0,0,{$input.mouseX},{$input.mouseY}" size="0,0,64,64" backgroundColor="0,0,0,255" layer="2" visible="{$.mouseFollow.visible}" texture="{$.mouseFollow.sprite}"/>
 </View>

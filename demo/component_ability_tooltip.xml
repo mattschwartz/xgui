@@ -1,5 +1,5 @@
 <View>
-  <Panel id="container" position="0,0,110,0" size="1,1,0,0">
+  <Panel id="container" position="0,0,0,0" size="1,1,0,0">
     <Panel position="0,0,0,0" size="0,0,358,150" backgroundColor="0,0,0,255" borderColor="255,255,255,255" borderSize="1" id="body">
       <Text id="abilityName" position="0,0,5,5" size="1,0,0,32" color="255,255,0,255" text="{$.name}"/>
       <Text id="abilityDescription" position="0,0,5,33" size="1,1,0,0" text="{$.description}" color="200,200,200,255"/>

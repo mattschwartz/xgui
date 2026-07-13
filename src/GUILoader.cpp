@@ -53,6 +53,8 @@ unique_ptr<GUI> GUILoader::CreateGUI(const sol::table& Props) const
 {
 	try
 	{
+		auto Start = Time::GetCurrentTimeMillis();
+
 		auto G = make_unique<GUI>();
 		const_cast<GUILoader*>(this)->Filepaths.clear();
 		const_cast<GUILoader*>(this)->FileWatchers.clear();
@@ -69,8 +71,12 @@ unique_ptr<GUI> GUILoader::CreateGUI(const sol::table& Props) const
 
 		shared_ptr<Element> ParentWidget = make_shared<Element>("parent", make_unique<FWidget>());
 		G->GetRoot()->AddChild(ParentWidget);
-		LoadView(ParentWidget, Filepath, sol::lua_nil, "");
+		LoadView(ParentWidget, View.get(), Filepath, sol::lua_nil, "");
 		RecalculatePaintOrder(*G);
+
+		auto End = Time::GetCurrentTimeMillis();
+		SDL_Log("Load took %dms", (int) (End - Start));
+
 		return G;
 	}
 	catch (const XGUI::error& e)
@@ -118,9 +124,21 @@ void XGUI::GUILoader::Reload(GUI& G, const vector<string>& FilepathsToReload)
 			if (auto RootPtr = Root.lock())
 			{
 				RootPtr->Children.clear(); // remove childrens
+				auto Parent = RootPtr->GetParent();
 
-				// reload that filepath specifically and re-mount
-				LoadView(RootPtr, FET->RootFilepath, FET->SeedData, FET->ScopePrefix);
+				if (Parent && !FET->DataIndex.empty())
+				{
+					// re-pull data
+					auto Data = Parent->GetView()->FindInModel<sol::table>(FET->DataIndex);
+					LoadView(RootPtr, Parent->GetView(), FET->RootFilepath, Data, FET->DataIndex);
+					RootPtr->GetView()->SetDataResolver(Parent->GetView(), FET->DataIndex);
+				}
+				else if (Parent)
+				{
+					LoadView(RootPtr, Parent->GetView(), FET->RootFilepath, sol::lua_nil, FET->DataIndex);
+				}
+
+				RootPtr->GetView()->SetDirty(true, true);
 			}
 		}
 	}
@@ -133,10 +151,11 @@ void XGUI::GUILoader::Reload(GUI& G, const vector<string>& FilepathsToReload)
 }
 
 void XGUI::GUILoader::LoadView(
-	shared_ptr<Element> RootElement,
+	shared_ptr<Element> RootElement, 
+	const ViewHandle* ParentView,
 	const string Filepath,
 	sol::table SeedData,
-	const string ScopePrefix
+	const string DataIndex
 ) const
 {
 	pugi::xml_document XDoc;
@@ -158,12 +177,11 @@ void XGUI::GUILoader::LoadView(
 	string KeyHandlerName = RootNode.attribute("onKeyPressed").value();
 
 	ViewHandle::ScopeContext Inherited;
-	auto Parent = RootElement->GetParent();
-	if (Parent && Parent->GetView())
+	if (ParentView)
 	{
-		Inherited = Parent->GetView()->GetScopeContext();
+		Inherited = ParentView->GetScopeContext();
 	}
-
+	
 	auto View = make_shared<ViewHandle>("$" + ScopeName, Inherited);
 
 	if (!KeyHandlerName.empty())
@@ -175,8 +193,9 @@ void XGUI::GUILoader::LoadView(
 	// store reconstruction data for hot reloading
 	auto LastWriteTime = filesystem::last_write_time(Filepath);
 	const_cast<GUILoader*>(this)->Filepaths.insert(Filepath);
+	// todo - storing the SeedData instead of a model resolver means auto-reload resolves to stale data
 	const_cast<GUILoader*>(this)->FileWatchers[Filepath] = make_unique<FElementTracker>(
-		Filepath, LastWriteTime, SeedData, ScopePrefix, RootElement);
+		Filepath, LastWriteTime, SeedData, DataIndex, RootElement);
 
 	// load the controller if it exists
 	// and establish a View
@@ -188,65 +207,17 @@ void XGUI::GUILoader::LoadView(
 			throw XGUI::error(format("Missing controller {}", ControllerName));
 		}
 
+		// todo@20260710 - get rid of events defined in xml - they're defined using view:on("...", function() end) like before
+		// reasoning is you already gotta be in the lua anyway, so why do it in XML too
+		// and it makes the reloading so. much. easier.
+
 		string ControllerFilepath = Asset->Filepath;
-		lua_State* L = LuaLoader::Only().GetLuaState();
-		sol::state_view lua(L);
+		View->SetController(FController::Load(ControllerFilepath, View.get(), SeedData));
 
-		sol::protected_function_result FactoryResult = lua.safe_script_file(ControllerFilepath,
-			sol::script_pass_on_error);
-		if (!FactoryResult.valid())
-		{
-			sol::error e = FactoryResult;
-			throw XGUI::error(format("Invalid Lua script file: '{}': {}",
-				ControllerFilepath, e.what()));
-		}
-		if (FactoryResult.get_type() != sol::type::function)
-		{
-			throw XGUI::error(format("Invalid Lua script file: '{}' did not return a function", ControllerFilepath));
-		}
-
-		sol::protected_function Factory = FactoryResult;
-
-		// seed data is passed in, gives the controller a chance to read or
-		// reject it. may be nil
-		sol::protected_function_result FnResult = Factory(View.get(), SeedData);
-		if (!FnResult.valid())
-		{
-			sol::error e = FnResult;
-			throw XGUI::error(format("Factory failed to construct: {}", e.what()));
-		}
-
-		if (FnResult.get_type() != sol::type::table)
-		{
-			throw XGUI::error("Controller is not a table");
-		}
-
-		sol::table TblResult = FnResult;
-		auto Controller = make_unique<FController>(ControllerFilepath, TblResult);
-
-		// collect all the registered events
-		for (auto& Event : RootNode.children(schema::Event.data()))
-		{
-			string Name = Event.attribute("name").value(); // the event's topic name
-			string HandlerName = Event.attribute("handler").value(); // the lua handler name
-
-			sol::object ObjHandler = Controller->Controller[HandlerName];
-			if (ObjHandler.is<sol::protected_function>())
-			{
-				sol::protected_function FnHandler = ObjHandler;
-				View->RegisterEvent(Name, FnHandler);
-			}
-			else
-			{
-				throw XGUI::error(format("Handler '{}' does not exist for event '{}'", HandlerName, Name));
-			}
-		}
-
-		View->SetController(move(Controller));
 		auto LastWriteTime = filesystem::last_write_time(ControllerFilepath);
 		const_cast<GUILoader*>(this)->Filepaths.insert(ControllerFilepath);
 		const_cast<GUILoader*>(this)->FileWatchers[ControllerFilepath] = make_unique<FElementTracker>(
-			Filepath, LastWriteTime, SeedData, ScopePrefix, RootElement);
+			Filepath, LastWriteTime, SeedData, DataIndex, RootElement);
 	}
 	else if (SeedData != sol::lua_nil) // no controller, but has seed data
 	{
@@ -258,9 +229,11 @@ void XGUI::GUILoader::LoadView(
 	// load the childrens
 	for (auto Child : RootNode)
 	{
-		auto El = AddChildElement(RootElement.get(), Child, "", ScopePrefix);
+		auto El = AddChildElement(RootElement.get(), Child, "", "");
 		if (El)
+		{
 			RootElement->AddChild(move(El));
+		}
 	}
 }
 
@@ -270,25 +243,27 @@ shared_ptr<Element> XGUI::GUILoader::LoadComponent(Element* Parent, const string
 
 	// Data may/may not be specified. we'll add it if it is
 	sol::table Data;
+	string ChildDataIndex;
 	if (!DataIndex.empty())
 	{
-		string ModelIndex;
 		if (DataIndex == "{.}")
 		{
-			ModelIndex = ScopePrefix;
+			ChildDataIndex = ScopePrefix;
 		}
 		else if (DataIndex.size() > 3)
 		{
-			ModelIndex = DataIndex.substr(1, DataIndex.size() - 2);
+			ChildDataIndex = DataIndex.substr(1, DataIndex.size() - 2);
 		}
+		//SDL_Log("setting index to '%s'", ChildDataIndex.c_str());
 
 		// Make sure the parent has data first
-		if (Parent->GetView() && !ModelIndex.empty())
+		if (Parent->GetView() && !ChildDataIndex.empty())
 		{
-			sol::table Submodel = Parent->GetView()->FindInModel<sol::table>(ModelIndex);
-			El->SetModelIndex(ModelIndex);
+			sol::table Submodel = Parent->GetView()->FindInModel<sol::table>(ChildDataIndex);
+			El->SetDataIndex(ChildDataIndex);
 			if (Submodel.valid())
 			{
+				//SDL_Log("We're officially seated at '%s'", ChildDataIndex.c_str());
 				Data = Submodel;
 			}
 			else
@@ -298,7 +273,8 @@ shared_ptr<Element> XGUI::GUILoader::LoadComponent(Element* Parent, const string
 		}
 	}
 
-	LoadView(El, Filepath, Data, "");
+	LoadView(El, Parent->GetView(), Filepath, Data, ChildDataIndex);
+	El->GetView()->SetDataResolver(Parent->GetView(), ChildDataIndex);
 	return El;
 }
 
@@ -310,7 +286,7 @@ shared_ptr<Element> GUILoader::AddChildElement(
 {
 	if (!Parent || !Node)
 	{
-		SDL_Log("Unexpected empty parent or node");
+		//SDL_Log("Unexpected empty parent or node");
 		return nullptr;
 	}
 
@@ -364,7 +340,7 @@ shared_ptr<Element> GUILoader::AddChildElement(
 	{
 		throw XGUI::error("View may only appear as a Root element");
 	}
-	else if (string(Node.name()) != schema::Event) // event silently ignored
+	else
 	{
 		SDL_Log("Ignoring unknown child: %s", Node.name());
 	}
@@ -403,6 +379,7 @@ shared_ptr<Element> GUILoader::GetPanel(Element* Parent, pugi::xml_node& Node, c
 		// but it needs a parent to compare its size and position to
 		Tooltip->Parent = WNode.get();
 		WNode->Tooltip = Tooltip;
+		Tooltip->SetPosition(Dim{1,0,8,0});
 	}
 
 	for (auto Child : Node)
@@ -436,8 +413,7 @@ shared_ptr<Element> GUILoader::AddGridLayout(Element* Parent, pugi::xml_node& No
 	auto sz = distance(Node.children().begin(), Node.children().end());
 	if (sz != 1)
 	{
-		SDL_LogError(0, "GridLayout must have exactly 1 child");
-		return nullptr;
+		throw XGUI::error("GridLayout must have exactly 1 child");
 	}
 
 	auto id = Node.first_child().attribute("id").value();
@@ -467,9 +443,9 @@ shared_ptr<Element> GUILoader::AddGridLayout(Element* Parent, pugi::xml_node& No
 
 			string ChildId = format("{}#{}", id, i);
 			auto El = AddChildElement(Parent, Node.first_child(), ChildId, CollectionScopeName);
-			if (El->ModelIndex.empty())
+			if (El->DataIndex.empty())
 			{
-				El->SetModelIndex(CollectionScopeName);
+				El->SetDataIndex(CollectionScopeName);
 			}
 			El->SetSize(CellSize);
 			El->SetPosition(Dim{ c * CellSize.rel1, r * CellSize.rel2, c * (CellSize.abs1 + Gutter.first), r * (CellSize.abs2 + Gutter.second) });
@@ -539,16 +515,15 @@ pair<int, int> XGUI::XGridLayout::Gutter() const
 	}
 	catch (invalid_argument)
 	{
-		SDL_LogError(0, "String not an int: '%s'", XStr.c_str());
-		return DefaultGutter;
+		throw XGUI::error(format("String not an int: '{}'", GutterTupleStr.c_str()));
 	}
 	catch (out_of_range)
 	{
-		SDL_LogError(0, "number out of range: '%s'", XStr.c_str());
-		return DefaultGutter;
+		throw XGUI::error(format("String not an int: '{}'", GutterTupleStr.c_str()));
 	}
 }
 
+// todo - don't make bindings for defaults/statics
 shared_ptr<Element> XWidget::GetElement(const string& IdOverride, const string& ScopePrefix) const
 {
 	auto Widget = make_unique<FWidget>();

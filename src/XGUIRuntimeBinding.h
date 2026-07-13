@@ -1,7 +1,6 @@
 #pragma once
 
 #include "XGUITypes.h"
-#include <regex>
 
 namespace XGUI
 {
@@ -126,14 +125,27 @@ namespace XGUI
 
 		static vector<unique_ptr<FBindingLookup>> FromString(const string& Str)
 		{
-			regex re(R"(\{([^{}]+)\})");
 			vector<unique_ptr<FBindingLookup>> Result;
 
-			for (sregex_iterator it(Str.begin(), Str.end(), re), end; it != end; ++it)
+			bool bOpen = false;
+			string BindingExpr;
+			for (auto& c : Str)
 			{
-				string Group = (*it)[1];
-				auto Lookup = FScopeLookup::FromString(Group);
-				Result.push_back(make_unique<FBindingLookup>(Lookup.ScopeName, Lookup.AccessPath));
+				if (c == '}')
+				{
+					bOpen = false;
+					auto Lookup = FScopeLookup::FromString(BindingExpr);
+					Result.push_back(make_unique<FBindingLookup>(Lookup.ScopeName, Lookup.AccessPath));
+					BindingExpr.clear();
+				}
+				else if (bOpen)
+				{
+					BindingExpr += c;
+				}
+				else if (c == '{')
+				{
+					bOpen = true;
+				}
 			}
 
 			return Result;
@@ -169,9 +181,70 @@ namespace XGUI
 				shared_ptr<FScope> Scope = it->second;
 				sol::object Res = Scope->Model;
 				size_t i = 0;
+				string FullKey = Scope->ScopeName;
+
 				for (; i < Lookup->Path.size() && Res.is<sol::table>(); ++i)
 				{
 					const string& P = Lookup->Path[i];
+					FullKey += "." + P;
+					const bool bLeaf = (i == Lookup->Path.size() - 1);
+
+					if (Res.get_type() == sol::type::userdata || Res.get_type() == sol::type::table)
+					{
+						if (auto It = Scope->UserdataCache.find(FullKey); It != Scope->UserdataCache.end())
+						{
+							if (It->second.has_value())
+							{
+								Res = It->second.value();
+								continue;
+							}
+							else
+							{
+								break;
+							}
+						}
+
+						if (auto It = Scope->ObjectCache.find(FullKey); It != Scope->ObjectCache.end())
+						{
+							Res = It->second;
+						}
+						else
+						{
+							// otherwise dereference it and cache it
+							if (UString::IsInt(P))
+							{
+								Res = Res.as<sol::table>()[stoi(P)];
+							}
+							else
+							{
+								Res = Res.as<sol::table>()[P];
+							}
+							Scope->ObjectCache.emplace(FullKey, Res);
+						}
+
+						if (bLeaf)
+						{
+							if (Res.get_type() == sol::type::userdata)
+							{
+								Scope->UserdataCache.emplace(FullKey, Res);
+							}
+						}
+						else
+						{
+							if (Res.valid())
+							{
+								Scope->UserdataCache.emplace(FullKey, Res);
+							}
+							else
+							{
+								Scope->UserdataCache.emplace(FullKey, sol::nullopt);
+							}
+						}
+
+						continue;
+					}
+					
+
 					if (UString::IsInt(P))
 					{
 						Res = Res.as<sol::table>()[stoi(P)];
@@ -181,6 +254,7 @@ namespace XGUI
 						Res = Res.as<sol::table>()[P];
 					}
 				}
+
 				// either we didn't fully find what we were looking for (path realized)
 				// or we hit a dead-end before we got there
 				if (!Res.valid() || i != Lookup->Path.size())

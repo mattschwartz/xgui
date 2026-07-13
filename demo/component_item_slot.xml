@@ -1,8 +1,9 @@
 <View controller="component_item_slot_controller.lua">
-  <Panel id="container" position="0,0,0,0" size="0,0,64,64" onMouseEntered="entered" onMouseExited="exited" tooltip="component_ability_tooltip.xml" tooltipData="{$.ability}">
+  <Panel id="container" position="0,0,0,0" size="0,0,64,64" onMouseEntered="entered" onMouseExited="exited" tooltip="component_ability_tooltip.xml" tooltipData="{$.ability}" onFocus="focused" onBlur="blurred">
     <Panel id="emptySlot" position="0,0,0,0" size="0,0,64,64" texture="gui_item_slot_background.png"/>
     <Panel id="sprite" position="0,0,0,0" size="1,1,0,0" texture="{$.ability.sprite}"/>
     <Panel position="0,0,-1,-19" size="0,0,66,84" id="slotHover" texture="gui_box_select.png" visible="{$.hovered}"/>
     <Panel id="slotHighlight" position="0,0,0,0" size="0,0,64,64" texture="gui_ability_button_highlight.png" visible="{$.hovered}"/>
+    <Panel id="whileDragging" position="0,0,0,0" size="1,1,0,0" backgroundColor="0,0,0,155" visible="{$.isFocused}"/>
   </Panel>
 </View>

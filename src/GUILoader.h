@@ -12,7 +12,7 @@ namespace XGUI
 		string RootFilepath;
 		filesystem::file_time_type LastWriteTime;
 		sol::table SeedData;
-		string ScopePrefix;
+		string DataIndex;
 		weak_ptr<Element> Root;
 	};
 
@@ -44,7 +44,7 @@ namespace XGUI
 		/// </summary>
 		unordered_map<string, unique_ptr<FElementTracker>> FileWatchers;
 
-		void LoadView(shared_ptr<Element> RootElement, const string Filepath, sol::table SeedData, const string ScopePrefix) const;
+		void LoadView(shared_ptr<Element> RootElement, const ViewHandle* ParentView, const string Filepath, sol::table SeedData, const string ScopePrefix) const;
 		shared_ptr<Element> LoadComponent(Element* Parent, const string& Filepath, const string DataIndex, const string Id, const string ScopePrefix) const;
 		shared_ptr<Element> AddChildElement(Element* Parent, pugi::xml_node Node, const string IdOverride, const string& ScopePrefix) const;
 
@@ -53,21 +53,6 @@ namespace XGUI
 		shared_ptr<Element> AddGridLayout(Element* Parent, pugi::xml_node& Node, const string& ScopePrefix) const;
 
 		void RecalculatePaintOrder(GUI& G) const;
-	};
-
-	/// <summary>
-	/// An XML-defined Event. Values cannot be parameterized
-	/// </summary>
-	class XEvent
-	{
-	public:
-		XEvent(pugi::xml_node Node) : Node(Node) {}
-
-		string Name() const { return Node.attribute("name").value(); }
-		string Handler() const { return Node.attribute("handler").value(); }
-
-	private:
-		pugi::xml_node Node;
 	};
 
 	/// <summary>
