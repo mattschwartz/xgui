@@ -94,7 +94,7 @@ namespace XGUI
 		using BindableDim = variant<Dim, unique_ptr<IRuntimeBinding>>;
 
 	private:
-		string ModelIndex;
+		string DataIndex;
 		BindableBool bVisible;
 		BindableBool bWrap;
 		BindableInt BorderSize;
@@ -109,8 +109,8 @@ namespace XGUI
 		ETextAlignment TextAlign;
 
 	public:
-		string GetModelIndex() const { return this->ModelIndex; }
-		void SetModelIndex(const string& ModelIndex) { this->ModelIndex = ModelIndex; }
+		string GetDataIndex() const { return this->DataIndex; }
+		void SetDataIndex(const string& DataIndex) { this->DataIndex = DataIndex; }
 
 		void SetVisible(BindableBool Visible) { this->bVisible = move(Visible); }
 		void SetTexture(BindableString Texture) { this->Texture = move(Texture); }
@@ -172,8 +172,15 @@ namespace XGUI
 			}
 
 			sol::protected_function Fn = View->GetController()->Controller[FnName];
+			if (!Fn.valid())
+			{
+				SDL_LogError(0, "Fn '%s' is no longer valid", FnName.c_str());
+				return sol::lua_nil;
+			}
 
-			sol::protected_function_result Result = Fn(this, std::forward<Args>(args)...);
+			if (!LSelf.valid()) LSelf = sol::make_object(Fn.lua_state(), this);
+
+			sol::protected_function_result Result = Fn(LSelf);
 			if (!Result.valid())
 			{
 				sol::error e = Result;
@@ -192,6 +199,7 @@ namespace XGUI
 		bool bModal;
 		shared_ptr<Element> Tooltip;
 		bool bAncestorsVisible;
+		mutable sol::object LSelf;
 
 		unique_ptr<FWidget> Widget;
 		Element* Parent;
@@ -221,6 +229,7 @@ namespace XGUI
 	{
 	public:
 		GUI() : Root(make_shared<Element>("root", make_unique<FWidget>())) {}
+		~GUI();
 
 		Element* GetRoot() const { return Root.get(); }
 

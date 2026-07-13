@@ -29,7 +29,8 @@ namespace XGUI
 		Dim(double rel1, double rel2, int abs1, int abs2) :
 			rel1(rel1), rel2(rel2),
 			abs1(abs1), abs2(abs2)
-		{}
+		{
+		}
 		Dim(const string& DimStr);
 	};
 
@@ -85,7 +86,8 @@ namespace XGUI
 			FontSize(0),
 			bWrap(false),
 			TextAlign(ETextAlignment::Left)
-		{}
+		{
+		}
 	};
 
 	/// <summary>
@@ -98,6 +100,8 @@ namespace XGUI
 	{
 		string ScopeName;
 		sol::table Model;
+		std::unordered_map<string, sol::optional<sol::table>> UserdataCache; // view:setModel({}) cascades and clears caches? getModel also clears cache cuz getModel means the subvalues might also get changed??
+		std::unordered_map<string, sol::object> ObjectCache;
 	};
 
 	struct FScopeLookup
@@ -110,10 +114,51 @@ namespace XGUI
 		{
 			sol::object Res = Scope.Model;
 			size_t i = 0;
+			string FullKey = Scope.ScopeName;
 			for (; i < AccessPath.size() && Res.is<sol::table>(); ++i)
 			{
 				const string& P = AccessPath[i];
-				//SDL_Log("Looking at '%s'", P.c_str());
+				FullKey += "." + P;
+				const bool bLeaf = (i == AccessPath.size() - 1);
+
+				if (Res.get_type() == sol::type::userdata || Res.get_type() == sol::type::table)
+				{
+					auto It = Scope.UserdataCache.find(FullKey);
+					if (It != Scope.UserdataCache.end())
+					{
+						if (It->second.has_value())
+						{
+							Res = It->second.value();
+							continue;
+						}
+						else
+						{
+							break;
+						}
+					}
+					if (UString::IsInt(P))
+					{
+						Res = Res.as<sol::table>()[stoi(P)];
+					}
+					else
+					{
+						Res = Res.as<sol::table>()[P];
+					}
+					if (bLeaf)
+					{
+						if (Res.get_type() == sol::type::userdata)
+						{
+							Scope.UserdataCache.emplace(FullKey, Res);
+						}
+					}
+					else if (Res.get_type() != sol::type::lua_nil)
+					{
+						Scope.UserdataCache.emplace(FullKey, Res);
+					}
+
+					continue;
+				}
+
 				if (UString::IsInt(P))
 				{
 					Res = Res.as<sol::table>()[stoi(P)];
@@ -132,34 +177,42 @@ namespace XGUI
 
 			if constexpr (std::is_same_v<T, std::string>)
 			{
+				string Result;
 				switch (Res.get_type())
 				{
 				case sol::type::number:
-					return format("{}", Res.as<double>());
+					Result = format("{}", Res.as<double>());
+					break;
 
 				case sol::type::boolean:
-					return format("{}", Res.as<bool>());
+					Result = format("{}", Res.as<bool>());
+					break;
 
 				case sol::type::string:
-					return Res.as<string>();
+					Result = Res.as<string>();
+					break;
 
 				case sol::type::table:
 					SDL_LogError(0, "Cannot concat table");
-					return string();
+					Result = string();
+					break;
 
 				case sol::type::function:
 					SDL_LogError(0, "Cannot concat function");
-					return string();
+					Result = string();
+					break;
 
 				case sol::type::lua_nil:
 				case sol::type::none:
-					return string(); // technically true
-
+					Result = string(); // technically true
+					break;
 
 				default:
 					SDL_LogError(0, "Unexpected type for string interpolation");
 					return string();
 				}
+
+				return Result;
 			}
 			else if (Res.is<T>())
 			{
@@ -206,7 +259,11 @@ namespace XGUI
 	struct FController
 	{
 		string Filepath;
+		sol::protected_function Factory;
 		sol::table Controller;
+		// do some re-seating logic here?
+		void Refresh(class ViewHandle* View, sol::optional<sol::table> Data);
+		static unique_ptr<FController> Load(const string& ControllerFilepath, class ViewHandle* View, sol::table Data);
 	};
 
 	const inline string AnonymousScope = "$";
@@ -238,6 +295,7 @@ namespace XGUI
 			auto It = Scopes.find(Lookup.ScopeName);
 			if (It == Scopes.end())
 			{
+				SDL_LogError(0, "No such scope: '%s'. Returning default", ScopedAccessPath.c_str());
 				return T();
 			}
 
@@ -246,7 +304,17 @@ namespace XGUI
 		}
 
 		sol::table GetModel() const { return Self->Model; }
-		void SetModel(sol::table Model) { Self->Model = move(Model); }
+		void SetModel(sol::optional<sol::table> Model)
+		{
+			if (Model.has_value())
+			{
+				Self->Model = move(Model.value());
+			}
+			else
+			{
+				Self->Model.reset();
+			}
+		}
 		void SetScope(const string& ScopeName, sol::table Model)
 		{
 			if (Scopes.find(ScopeName) == Scopes.end())
@@ -259,26 +327,43 @@ namespace XGUI
 			}
 		}
 
-		void RegisterEvent(string Topic, sol::protected_function Callback);
+		void RegisterEvent(const string& Topic, sol::protected_function Callback);
 		void Broadcast(const string& Topic, sol::object Message);
-
-		sol::table GetState() const { return State; }
-		void SetState(sol::table State) { this->State = move(State); }
 
 		FController* GetController() const { return Controller.get(); }
 		void SetController(unique_ptr<FController> Controller) { this->Controller = move(Controller); }
 
+		void SetDataResolver(ViewHandle* View, string DataIndex)
+		{
+			DataResolver = make_pair(View, DataIndex);
+		}
+
+		/// <summary>
+		/// when a view's data changes, that needs to make other views update
+		/// which needs to update controllers too
+		/// </summary>
+		void Refresh();
+
+		void SetDirty(bool Dirty, bool Filthy) noexcept { bDirty = Dirty; bFilthy = Filthy; }
+		bool IsDirty() const noexcept { return bDirty; }
+		bool IsFilthy() const noexcept { return bFilthy; }
+
 		friend class GUI;
 
 	private:
+		/// <summary>
+		/// used to figure out how to reseat the data
+		/// </summary>
+		pair<ViewHandle*, string> DataResolver;
 		shared_ptr<FScope> Self;
 		/// <summary>
 		/// Computed map of scope from this View and all ancestors
 		/// </summary>
 		ScopeContext Scopes;
+		bool bDirty;
+		bool bFilthy;
 
 		unique_ptr<FController> Controller;
-		sol::table State;
 		vector<shared_ptr<Subscription>> Subscriptions;
 
 		ViewHandle() = default;
@@ -397,10 +482,10 @@ namespace XGUI
 	{
 		sol::table ColorTable = sol::stack::get<sol::table>(L, lua_absindex(L, index), tracking);
 		return Color{
-			(unsigned char) ColorTable.get_or(1, 0),
-			(unsigned char) ColorTable.get_or(2, 0),
-			(unsigned char) ColorTable.get_or(3, 0),
-			(unsigned char) ColorTable.get_or(4, 0),
+			(unsigned char)ColorTable.get_or(1, 0),
+			(unsigned char)ColorTable.get_or(2, 0),
+			(unsigned char)ColorTable.get_or(3, 0),
+			(unsigned char)ColorTable.get_or(4, 0),
 		};
 	}
 }
@@ -411,8 +496,7 @@ namespace XGUI
 /// </summary>
 template <> struct sol::lua_type_of<XGUI::Dim>
 : std::integral_constant<sol::type, sol::type::table>
-{
-};
+{};
 
 /// <summary>
 /// Used to inform sol that it should treat XGUI::Color as a Lua table
@@ -420,6 +504,5 @@ template <> struct sol::lua_type_of<XGUI::Dim>
 /// </summary>
 template <> struct sol::lua_type_of<XGUI::Color>
 : std::integral_constant<sol::type, sol::type::table>
-{
-};
+{};
 

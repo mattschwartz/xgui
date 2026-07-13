@@ -23,6 +23,7 @@ public:
 	void Render(const Renderer& Renderer) const override;
 
 private:
+	bool bIsErrored;
 	unique_ptr<XGUI::GUILoader> Loader;
 	unique_ptr<XGUI::GUI> GUI;
 	UpdateDelayTicker Ticker;
