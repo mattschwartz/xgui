@@ -1,11 +1,11 @@
 <View>
-  <Panel id="container" position="0,0,0,0" size="1,1,0,0">
-    <Panel position="0,0,0,0" size="0,0,358,150" backgroundColor="0,0,0,255" borderColor="255,255,255,255" borderSize="1" id="body">
+  <Panel id="container" position="0,0,0,0" size="0,0,378,225" backgroundColor="0,0,0,175">
+    <Panel position="0,0,10,10" size="0,0,358,150" backgroundColor="0,0,0,255" borderColor="100,100,100,255" borderSize="1" id="body">
       <Text id="abilityName" position="0,0,5,5" size="1,0,0,32" color="255,255,0,255" text="{$.name}"/>
       <Text id="abilityDescription" position="0,0,5,33" size="1,1,0,0" text="{$.description}" color="200,200,200,255"/>
     </Panel>
-    <Panel id="tagsBeard" position="0,0,0,155" size="0,0,358,48" backgroundColor="0,0,0,255" borderColor="255,255,255,255" borderSize="1">
-      <Text id="Text1" position="0,0,5,5" size="1,1,0,0" text="Tags: {$.tagsText}" color="200,200,200,255"/>
+    <Panel id="tagsBeard" position="0,0,10,165" size="0,0,358,48" backgroundColor="0,0,0,255" borderColor="100,100,100,255" borderSize="1">
+      <Text id="Text1" position="0,0,5,5" size="1,1,0,0" text="Tags: {$.tagsText}" color="100,100,100,255"/>
     </Panel>
   </Panel>
 </View>

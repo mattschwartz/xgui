@@ -1,0 +1,6 @@
+<View controller="component_creature_tab_button_controller.lua">
+  <Panel id="background" position="0,0,0,0" size="0,0,180,40" texture="{$.backgroundTexture}" onMouseEntered="entered" onMouseExited="exited" onMouseClicked="clicked" visible="{$.visible}">
+    <Panel id="spriteBg" position="1,0,-36,4" size="0,0,32,32" texture="{$.sprite}" backgroundColor="0,0,0,255" borderColor="175,175,175,255" borderSize="1"/>
+    <Text id="name" position="0,0,12,12" size="1,1,0,0" text="{$.name}" color="{$.textColor}"/>
+  </Panel>
+</View>

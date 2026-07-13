@@ -1,7 +1,12 @@
 <View controller="gui_ability_row_controller.lua">
-  <Panel id="abilityRow" position="0,0,0,0" size="0,0,358,48" texture="gui_ability_row.png" tooltip="component_ability_tooltip.xml" tooltipData="{$.tooltipData}">
-    <Text id="abilityName" position="0,0,117,8" size="1,0,0,32" text="{$.ability.name}" color="255,255,255,255"/>
-    <Panel position="0,0,59,0" size="0,0,48,48" id="sprite" texture="{$.ability.sprite}"/>
-    <Panel id="removeButton" position="1,0,12,0" size="0,0,48,48" texture="gui_close_button_up.png" onMouseEntered="onRemoveEntered" onMouseExited="onRemoveExited" tooltip="static_tooltip.xml" tooltipData="{$.removeTooltipData}" visible="{$.hasAbility}" onMouseClicked="onRemoveClicked"/>
+  <Panel id="abilityRow" position="0,0,0,0" size="0,0,358,48" texture="gui_ability_row.png" tooltip="component_ability_tooltip.xml" tooltipData="{$.tooltipData}" onMouseEntered="rowEntered" onMouseExited="rowExited" onMouseClicked="rowClicked">
+    <Text id="abilityName" position="0,0,117,8" size="1,0,-125,32" text="{$.abilityName}" color="255,255,255,255"/>
+    <Text id="learningText" position="0,0,117,8" size="1,0,-125,32" text="{$.learningText}" color="255,255,255,255" visible="{$.isLearning}"/>
+    <Panel position="0,0,59,0" size="0,0,48,48" id="sprite" texture="{$.abilitySprite}"/>
+    <Panel position="0,0,59,0" size="0,0,48,48" id="learningSprite" texture="gui_plus.png" borderColor="0,255,0,255" borderSize="1" visible="{$.isLearning}"/>
+    <Panel id="highlightHover" position="0,0,60,0" size="1,1,-60,0" borderSize="1" borderColor="255,0,0,255" visible="{$.hovered}" backgroundColor="255,0,0,10"/>
+    <Panel id="Panel1" position="0,0,60,0" size="1,1,-60,0" visible="{$.isLearning}" backgroundColor="0,255,0,20" borderColor="0,255,0,255" borderSize="1"/>
+    <Panel id="biogramSprite" position="0,0,0,0" size="0,0,48,48" texture="{$.biogramSprite}" backgroundColor="0,0,0,255" visible="{$.hasBiogram}"/>
+    <Panel id="biogramSocketSprite" position="0,0,0,0" size="0,0,48,48" texture="gui_biogram_socket_overlay.png" visible="{$.hasBiogram}"/>
   </Panel>
 </View>

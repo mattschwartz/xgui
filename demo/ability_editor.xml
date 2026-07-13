@@ -7,8 +7,8 @@
       </GridLayout>
     </Panel>
     <Component id="stats" src="component_stats_small.xml" position="0,0,26,433" size="0,0,100,100" data="{$.selectedCreature}"/>
-    <Panel id="abilityLibraryContainer" position="0,0,462,201" size="1,1,0,0">
-      <GridLayout rows="7" columns="6" dataCollection="{$.abilityLibrary}" cellSize="0,0,64,64">
+    <Panel id="abilityLibraryContainer" position="0,0,432,197" size="1,1,0,0">
+      <GridLayout rows="7" columns="6" dataCollection="{$.abilityLibrary}" cellSize="0,0,64,64" gutter="8,8">
         <Component id="Component1" src="component_item_slot.xml" data="{.}"/>
       </GridLayout>
     </Panel>
@@ -17,7 +17,10 @@
         <Component id="Component2" src="component_creature_tab_button.xml" data="{.}"/>
       </GridLayout>
     </Panel>
+    <Text id="libraryTitle" position="0,0,492,146" size="0,0,300,32" text="Ability Library" textAlign="CENTER" color="170,170,170,255"/>
+    <Component id="pageRightButton" src="button.xml" position="0,0,794,125" size="0,0,64,64" data="{$.pageRightButton}"/>
+    <Component id="pageLeftButton" src="button.xml" position="0,0,431,125" size="0,0,64,64" data="{$.pageLeftButton}"/>
   </Panel>
   <Component id="confirmRemoveAbilityModal" src="confirm_remove_ability_modal.xml" position="0,0,0,0" size="1,1,0,0"/>
-  <Panel id="mouseFollow" position="0,0,{$input.mouseX},{$input.mouseY}" size="0,0,64,64" backgroundColor="0,0,0,255" layer="2" visible="{$.mouseFollow.visible}" texture="{$.mouseFollow.sprite}"/>
+  <Panel id="mouseFollow" position="0,0,{$input.mouseX},{$input.mouseY}" size="0,0,64,64" backgroundColor="0,0,0,255" layer="2" visible="{$.mouseFollow.visible}" texture="{$.mouseFollow.sprite}" borderColor="100,100,100,255" borderSize="1"/>
 </View>
