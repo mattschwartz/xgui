@@ -7,6 +7,7 @@
 #include "TickArgs.h"
 #include "XGUITypes.h"
 #include "XGUIRuntimeBinding.h"
+#include "UpdateDelayTicker.h"
 
 namespace XGUI
 {
@@ -36,7 +37,8 @@ namespace XGUI
 			OnKeyPressed(),
 			OnFocus(),
 			OnBlur()
-		{}
+		{
+		}
 
 		FInputHandlers(
 			std::optional<string> OnMouseMoved,
@@ -152,7 +154,7 @@ namespace XGUI
 		bool IsModal() const { return bModal; }
 
 		bool HasTooltip() const { return Tooltip.get(); }
-		Element* GetTooltip() const { return Tooltip.get(); }
+		shared_ptr<Element> GetTooltip() { return Tooltip; }
 
 		bool SupportsMouseEvents() const { return Handlers.bSupportsMouseEvents; }
 		bool SupportsKeyEvents() const { return Handlers.bSupportsKeyEvents; }
@@ -183,8 +185,15 @@ namespace XGUI
 			sol::protected_function_result Result = Fn(LSelf);
 			if (!Result.valid())
 			{
-				sol::error e = Result;
-				SDL_LogError(0, "Failed to exec '%s': %s", FnName.c_str(), e.what());
+				if (Result.get_type() == sol::type::string)
+				{
+					sol::error e = Result;
+					SDL_LogError(0, "Failed to exec '%s': %s", FnName.c_str(), e.what());
+				}
+				else
+				{
+					SDL_LogError(0, "Failed to exec: '%s': unknown", FnName.c_str());
+				}
 				return sol::lua_nil;
 			}
 			return Result;
@@ -228,7 +237,7 @@ namespace XGUI
 	class GUI
 	{
 	public:
-		GUI() : Root(make_shared<Element>("root", make_unique<FWidget>())) {}
+		GUI() : Root(make_shared<Element>("root", make_unique<FWidget>())), Ticker(15) {}
 		~GUI();
 
 		Element* GetRoot() const { return Root.get(); }
@@ -240,6 +249,7 @@ namespace XGUI
 		friend class GUILoader;
 
 	private:
+		UpdateDelayTicker Ticker;
 		shared_ptr<Element> Root;
 		/// <summary>
 		/// for mouse hit detection
@@ -257,11 +267,15 @@ namespace XGUI
 		/// The constructed Tooltip widget to render on top
 		/// </summary>
 		weak_ptr<Element> Tooltip;
+		/// <summary>
+		/// The open modal, or null if there isn't a modal visible
+		/// </summary>
+		weak_ptr<Element> Modal;
 
 		void HandleMouse(shared_ptr<Element> Element, const Input& Input);
 		void HandleFocus(const shared_ptr<Element>& Hit, const Input& Input);
 
-		void UpdateNode(Element& Node);
+		void UpdateNode(shared_ptr<Element>& Node);
 		void RenderNode(const Renderer& Renderer, const Element& Node, int Layer, vector<const Element*>& Next) const;
 	};
 }

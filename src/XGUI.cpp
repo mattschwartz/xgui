@@ -93,10 +93,20 @@ void XGUI::GUI::HandleMouse(shared_ptr<Element> Hit, const Input& Input)
 		return;
 	}
 
-	if (Input.IsMouseClicked())
+	if (Input.IsMouseClicked()) // tired of right click causing clicks
 	{
-		//SDL_Log("Clicked on '%s'", Hit->GetId().c_str());
-		tryExec(Hit, Hit->GetInputHandlers().OnMouseClicked);
+		if (Input.GetMouse().Button == SDL_BUTTON_LEFT)
+		{
+			tryExec(Hit, Hit->GetInputHandlers().OnMouseClicked);
+		}
+		else if (Input.GetMouse().Button == SDL_BUTTON_RIGHT)
+		{
+			SDL_Log("Emitting right-click button function");
+		}
+		else if (Input.GetMouse().Button == SDL_BUTTON_MIDDLE)
+		{
+			SDL_Log("Emitting middle-click button function");
+		}
 	}
 	if (Input.MouseMoved())
 	{
@@ -166,6 +176,7 @@ static XGUI::Element* GetNearestParentWithKeyHandler(XGUI::Element* Element)
 XGUI::GUI::~GUI()
 {
 	sol::state_view lua(LuaLoader::Only().GetLuaState());
+	SDL_Log("Collecting garbo");
 	lua.collect_gc();
 }
 
@@ -225,24 +236,45 @@ void XGUI::GUI::HandleInput(const Input& Input)
 		{
 			InputTable["mouseX"] = MouseX;
 			InputTable["mouseY"] = MouseY;
+			// surely there's a better, more automatic way
 			Root->GetView()->GetScopeContext().at("$input")->ObjectCache.clear();
 		}
 	}
 
+	// todo - handle TextInput differently?
+
 	// handle key input
-	if (auto focusedElement = FocusedElement.lock())
+	if (auto modal = Modal.lock())
 	{
-		auto NearestParent = GetNearestParentWithKeyHandler(focusedElement.get());
-		if (NearestParent)
+		if (Input.IsBindingPressed(B_UI_BACK))
 		{
-			auto& pressed = NearestParent->GetInputHandlers().OnKeyPressed;
-			if (pressed.has_value())
+			auto& blurred = modal->GetInputHandlers().OnBlur;
+			if (blurred.has_value()) modal->Exec(blurred.value(), Input.GetMouseBox());
+			FocusedElement.reset();
+		}
+	}
+	else if (auto focusedElement = FocusedElement.lock())
+	{
+		if (Input.IsBindingPressed(B_UI_BACK))
+		{
+			auto& blurred = focusedElement->GetInputHandlers().OnBlur;
+			if (blurred.has_value()) focusedElement->Exec(blurred.value(), Input.GetMouseBox());
+			FocusedElement.reset();
+		}
+		else
+		{
+			auto NearestParent = GetNearestParentWithKeyHandler(focusedElement.get());
+			if (NearestParent)
 			{
-				NearestParent->Exec(pressed.value(), &Input);
+				auto& pressed = NearestParent->GetInputHandlers().OnKeyPressed;
+				if (pressed.has_value())
+				{
+					NearestParent->Exec(pressed.value(), &Input);
+				}
 			}
 		}
 	}
-	else
+	else // todo - detect key events better
 	{
 		if (Input.IsBindingPressed(B_UI_BACK))
 		{
@@ -250,9 +282,11 @@ void XGUI::GUI::HandleInput(const Input& Input)
 			return;
 		}
 
+		// todo - needs to bubble up through the Views maybe
 		auto& pressed = Root->GetInputHandlers().OnKeyPressed;
 		if (pressed.has_value())
 		{
+			// todo - what do we pass? when do we pass? we shouldn't execute lua code every frame??
 			Root->Exec(pressed.value(), &Input);
 		}
 	}
@@ -277,34 +311,47 @@ static void GetBiggestSize(XGUI::Element* Node, SDL_Rect& BiggestSoFar)
 
 void XGUI::GUI::Update(const TickArgs& Args)
 {
-	UpdateNode(*Root);
+	// todo - also, don't update runtime bindings
+	// except when dirty
+	if (Ticker.IsDurationPassed())
+	{
+		Ticker.Reset();
+	}
+	else
+	{
+		return;
+	}
+
+	// TODO: limit to x/s updates? once every 30ms? instead of every frame. 
+	// maybe some things (more expensive stuff) can skip frames?
+	// among other things, process dynamic expressions and update widgets
+	Modal.reset(); // it may not be visible any longer
+	UpdateNode(Root);
 	Root->GetView()->SetDirty(false, false);
 	if (auto tt = Tooltip.lock())
 	{
-		UpdateNode(*tt);
+		UpdateNode(tt);
 
 		SDL_Rect BoundingBox{ 123456789,123456789,-123456789,-123456789 };
 
 		GetBiggestSize(tt.get(), BoundingBox);
 
-		if (auto P = tt->GetParent())
-		{
-			BoundingBox.x -= P->GetBounds().w;
-			BoundingBox.y -= P->GetBounds().h;
-		}
+		auto P = tt->GetParent();
 
 		int X, Y;
-		if (BoundingBox.x + BoundingBox.w > SCREEN_WIDTH)
+		if (BoundingBox.x + BoundingBox.w + 16 > SCREEN_WIDTH)
 		{
 			X = BoundingBox.x - BoundingBox.w - 16;
+			if (P) X -= P->GetBounds().w;
 		}
 		else
 		{
 			X = tt->GetBounds().x;
 		}
-		if (BoundingBox.y + BoundingBox.h > SCREEN_HEIGHT)
+		if (BoundingBox.y + BoundingBox.h > SCREEN_HEIGHT && tt->GetParent())
 		{
-			Y = BoundingBox.y - BoundingBox.h;
+			Y = BoundingBox.y - BoundingBox.h + tt->GetParent()->GetBounds().h;
+			if (P) Y -= P->GetBounds().h;;
 		}
 		else
 		{
@@ -317,9 +364,9 @@ void XGUI::GUI::Update(const TickArgs& Args)
 			BoundingBox.h
 			});
 
-		for (auto& Child : tt->GetChildren())
+		for (auto& Child : tt->Children)
 		{
-			UpdateNode(*Child);
+			UpdateNode(Child);
 		}
 	}
 }
@@ -344,7 +391,7 @@ void XGUI::GUI::Render(const Renderer& Renderer) const
 	}
 }
 
-static void DirtyChildViews(XGUI::ViewHandle* DirtiedParent, XGUI::Element* Node)
+static void DirtyChildViews(XGUI::ViewHandle* DirtiedParent, shared_ptr<XGUI::Element> Node)
 {
 	for (auto& Child : Node->GetChildren())
 	{
@@ -352,7 +399,7 @@ static void DirtyChildViews(XGUI::ViewHandle* DirtiedParent, XGUI::Element* Node
 		{
 			Child->GetView()->SetDirty(true, true);
 		}
-		DirtyChildViews(DirtiedParent, Child.get());
+		DirtyChildViews(DirtiedParent, Child);
 	}
 	if (Node->HasTooltip())
 	{
@@ -360,10 +407,10 @@ static void DirtyChildViews(XGUI::ViewHandle* DirtiedParent, XGUI::Element* Node
 	}
 }
 
-void XGUI::GUI::UpdateNode(Element& Node)
+void XGUI::GUI::UpdateNode(shared_ptr<Element>& Node)
 {
-	auto& Widget = Node.GetWidget();
-	auto View = Node.GetView();
+	auto& Widget = Node->GetWidget();
+	auto View = Node->GetView();
 
 	// clean the unclean!
 	if (View->IsDirty())
@@ -371,83 +418,96 @@ void XGUI::GUI::UpdateNode(Element& Node)
 		View->Refresh();
 		if (View->IsFilthy())
 		{
-			DirtyChildViews(View, &Node);
+			//SDL_Log("Cleaning up '%s'", Node->GetId().c_str());
+			DirtyChildViews(View, Node);
 		}
 		View->SetDirty(false, false);
 	}
 
-	Node.ApplyRuntimeBindings();
-	// recompute bounds
-	if (auto P = Node.GetParent())
+	auto Parent = Node->GetParent();
+	if (Parent) Node->bAncestorsVisible = Parent->IsVisible();
+
+	Node->ApplyRuntimeBindings();
+	
+	if (Node->IsVisible())
 	{
-		SDL_Rect ParentBounds = P->GetBounds();
-		SDL_Rect Bounds = SDL_Rect{
-			(int)(ParentBounds.x + ParentBounds.w * Widget.Position.rel1 + Widget.Position.abs1),
-			(int)(ParentBounds.y + ParentBounds.h * Widget.Position.rel2 + Widget.Position.abs2),
-			(int)(ParentBounds.w * Widget.Size.rel1 + Widget.Size.abs1),
-			(int)(ParentBounds.h * Widget.Size.rel2 + Widget.Size.abs2)
-		};
-
-		if (!Widget.Text.empty())
+		if (Node->IsModal())
 		{
-			int Width = Widget.Text.length() * Widget.FontSize;
-			// todo - this doesn't work for multi-line text
-			if (Widget.TextAlign == ETextAlignment::Center)
+			Modal = Node;
+			FocusedElement = Node;
+		}
+
+		// recompute bounds
+		if (Parent)
+		{
+			SDL_Rect ParentBounds = Parent->GetBounds();
+			SDL_Rect Bounds = SDL_Rect{
+				(int)(ParentBounds.x + ParentBounds.w * Widget.Position.rel1 + Widget.Position.abs1),
+				(int)(ParentBounds.y + ParentBounds.h * Widget.Position.rel2 + Widget.Position.abs2),
+				(int)(ParentBounds.w * Widget.Size.rel1 + Widget.Size.abs1),
+				(int)(ParentBounds.h * Widget.Size.rel2 + Widget.Size.abs2)
+			};
+
+			if (!Widget.Text.empty())
 			{
-				Widget.TextOffsX = (int)((Bounds.w - Width) / 2.0);
-			}
-			else if (Widget.TextAlign == ETextAlignment::Right)
-			{
-				Widget.TextOffsX = Bounds.w - Width;
+				int Width = Widget.Text.length() * Widget.FontSize;
+				// todo - this doesn't work for multi-line text
+				if (Widget.TextAlign == ETextAlignment::Center)
+				{
+					Widget.TextOffsX = (int)((Bounds.w - Width) / 2.0);
+				}
+				else if (Widget.TextAlign == ETextAlignment::Right)
+				{
+					Widget.TextOffsX = Bounds.w - Width;
+				}
+				else
+				{
+					Widget.TextOffsX = 0;
+				}
+				if (Widget.bWrap && Width > Bounds.w)
+				{
+					vector<string> Words = UString::Split(Widget.Text, ' ');
+					vector<string> Lines;
+					string Line;
+					int CurrentWidth = 0;
+					for (auto& Word : Words)
+					{
+						int Width = (Word.length() + 1) * Widget.FontSize;
+						if (CurrentWidth + Width >= Bounds.w)
+						{
+							if (!Line.empty()) Lines.push_back(Line);
+							Line = Word + " "; // start the new line
+							CurrentWidth = Width;
+						}
+						else
+						{
+							Line += Word + " ";
+							CurrentWidth += Width;
+						}
+					}
+					if (!Line.empty() && Line[0] != ' ') // simple whitespace check..
+					{
+						Lines.push_back(Line);
+					}
+					Widget.TextLines = move(Lines);
+				}
+				else
+				{
+					Widget.TextLines = { Widget.Text };
+				}
 			}
 			else
 			{
-				Widget.TextOffsX = 0;
+				Widget.TextLines.clear();
 			}
-			if (Widget.bWrap && Width > Bounds.w)
-			{
-				vector<string> Words = UString::Split(Widget.Text, ' ');
-				vector<string> Lines;
-				string Line;
-				int CurrentWidth = 0;
-				for (auto& Word : Words)
-				{
-					int Width = (Word.length() + 1) * Widget.FontSize;
-					if (CurrentWidth + Width >= Bounds.w)
-					{
-						if (!Line.empty()) Lines.push_back(Line);
-						Line = Word + " "; // start the new line
-						CurrentWidth = Width;
-					}
-					else
-					{
-						Line += Word + " ";
-						CurrentWidth += Width;
-					}
-				}
-				if (!Line.empty() && Line[0] != ' ') // simple whitespace check..
-				{
-					Lines.push_back(Line);
-				}
-				Widget.TextLines = move(Lines);
-			}
-			else
-			{
-				Widget.TextLines = { Widget.Text };
-			}
-		}
-		else
-		{
-			Widget.TextLines.clear();
-		}
 
-		Node.SetBounds(Bounds);
-		Node.bAncestorsVisible = P->IsVisible();
+			Node->SetBounds(Bounds);
+		}
 	}
 
-	for (auto& ChildNode : Node.GetChildren())
+	for (auto& ChildNode : Node->Children)
 	{
-		UpdateNode(*ChildNode);
+		UpdateNode(ChildNode);
 	}
 }
 
@@ -464,7 +524,7 @@ void XGUI::GUI::RenderNode(const Renderer& Renderer, const Element& Node, int La
 		const FWidget& Child = Node.GetWidget();
 
 		// don't render anything if the node isn't even visible (including childrens)
-		if (!Child.bVisible)
+		if (!Node.IsVisible())
 		{
 			return;
 		}
@@ -474,12 +534,7 @@ void XGUI::GUI::RenderNode(const Renderer& Renderer, const Element& Node, int La
 		// not transparent
 		if (Child.BackgroundColor.a > 0)
 		{
-			Renderer.DrawBox(Bounds, true, Child.BackgroundColor.ToColor());
-		}
-		if (Child.BorderSize > 0 && Child.BorderColor.a > 0)
-		{
-			// todo need to render thickness...
-			Renderer.DrawBox(Bounds, false, Child.BorderColor.ToColor());
+			Renderer.DrawBox(Bounds, true, Child.BackgroundColor);
 		}
 
 		if (!Child.Texture.empty())
@@ -487,6 +542,12 @@ void XGUI::GUI::RenderNode(const Renderer& Renderer, const Element& Node, int La
 			Renderer.DrawSpriteTexture(
 				Child.Texture,
 				Bounds.x, Bounds.y, Bounds.w, Bounds.h);
+		}
+
+		if (Child.BorderSize > 0 && Child.BorderColor.a > 0)
+		{
+			// todo need to render thickness...
+			Renderer.DrawBox(Bounds, false, Child.BorderColor);
 		}
 
 		if (!Child.TextLines.empty())
@@ -500,7 +561,7 @@ void XGUI::GUI::RenderNode(const Renderer& Renderer, const Element& Node, int La
 					Line,
 					x, y,
 					Child.FontSize,
-					Child.Color.ToColor());
+					Child.Color);
 				y += LineHeight;
 			}
 		}
@@ -579,15 +640,27 @@ void XGUI::Element::ApplyRuntimeBindings()
 		}
 	};
 
+	auto ApplyColor = [&](const variant<XGUI::Color, unique_ptr<IRuntimeBinding>>& Bindable, SDL_Color FWidget::* Member) {
+		if (const auto* Binding = get_if<unique_ptr<IRuntimeBinding>>(&Bindable))
+		{
+			if (*Binding) (*Binding)->Apply(Context, *Widget);
+		}
+		else
+		{
+			XGUI::Color color = get<XGUI::Color>(Bindable);
+			(*Widget).*Member = color.ToColor();
+		}
+		};
+
 	ApplyOne(bVisible, &FWidget::bVisible);
 	ApplyOne(bWrap, &FWidget::bWrap);
 	ApplyOne(BorderSize, &FWidget::BorderSize);
 	ApplyOne(FontSize, &FWidget::FontSize);
 	ApplyOne(Texture, &FWidget::Texture);
 	ApplyOne(Text, &FWidget::Text);
-	ApplyOne(BackgroundColor, &FWidget::BackgroundColor);
-	ApplyOne(Color, &FWidget::Color);
-	ApplyOne(BorderColor, &FWidget::BorderColor);
+	ApplyColor(BackgroundColor, &FWidget::BackgroundColor);
+	ApplyColor(Color, &FWidget::Color);
+	ApplyColor(BorderColor, &FWidget::BorderColor);
 	ApplyOne(Position, &FWidget::Position);
 	ApplyOne(Size, &FWidget::Size);
 
@@ -627,7 +700,11 @@ void XGUI::RegisterLib(sol::state_view& lua)
 		};
 
 	lua.new_usertype<ViewHandle>("View",
-		"setModel", &ViewHandle::SetModel,
+		"setModel", [](ViewHandle* Self, sol::optional<sol::table> Model) {
+			if (!Self) throw sol::error("Invalid self");
+			Self->SetModel(Model);
+			Self->SetDirty(true, true);
+		},
 		"getModel", &ViewHandle::GetModel,
 		"getScope", [](ViewHandle* Self, const string& ScopeName) -> sol::table {
 			if (!Self) throw sol::error("Invalid self");

@@ -2,6 +2,7 @@
 #include "MessageBroker.h"
 #include "AssetLoader.h"
 #include "LuaLoader.h"
+#include "DataTables.h"
 
 XGUI::ViewHandle::ViewHandle(const string& ScopeName, sol::table ScopeData) : 
 	bDirty(false),
@@ -44,9 +45,9 @@ void XGUI::ViewHandle::Broadcast(const string& Topic, sol::object Message)
 
 void XGUI::ViewHandle::Refresh()
 {
-
 	for (auto& [key, value] : Scopes)
 	{
+		if (!value) continue;
 		if (bFilthy) value->UserdataCache.clear();
 		value->ObjectCache.clear();
 	}
@@ -63,27 +64,50 @@ void XGUI::ViewHandle::Refresh()
 				sol::protected_function OnDataChanged = Controller->Controller["onDataChanged"];
 				if (OnDataChanged.valid())
 				{
+					//SDL_Log("Pushing data change");
 					OnDataChanged(Data);
 				}
 			}
 			else
 			{
+				//SDL_Log("Reseating data");
 				SetModel(Data);
 			}
 		}
 	}
 }
 
-XGUI::Color::Color(const string& ColorStr) : r(0), g(0), b(0), a(0)
+XGUI::Color::Color(const string& ColorKey) : r(0), g(0), b(0), a(0), ColorKey(ColorKey)
 {
-	auto Parts = UString::Split(ColorStr);
+	auto Parts = UString::Split(ColorKey);
 	if (Parts.size() == 4)
 	{
-		if (UString::IsInt(Parts[0])) r = stoi(Parts[0]);
-		if (UString::IsInt(Parts[1])) g = stoi(Parts[1]);
-		if (UString::IsInt(Parts[2])) b = stoi(Parts[2]);
-		if (UString::IsInt(Parts[3])) a = stoi(Parts[3]);
+		string p1 = UString::Trim(Parts[0]);
+		string p2 = UString::Trim(Parts[1]);
+		string p3 = UString::Trim(Parts[2]);
+		string p4 = UString::Trim(Parts[3]);
+
+		if (UString::IsInt(p1)) r = stoi(p1);
+		if (UString::IsInt(p2)) g = stoi(p2);
+		if (UString::IsInt(p3)) b = stoi(p3);
+		if (UString::IsInt(p4)) a = stoi(p4);
+
+		this->ColorKey = ""; // we won't do anymore parsing
 	}
+}
+
+SDL_Color XGUI::Color::ToColor() const
+{
+	if (ColorKey.empty())
+	{
+		return SDL_Color{ r,g,b,a };
+	}
+	auto ColorOpt = DataTables::Only().ColorPaletteDataTable->GetNamedColor(ColorKey);
+	if (ColorOpt.has_value())
+	{
+		return *ColorOpt;
+	}
+	return { 0,0,0,0 };
 }
 
 XGUI::Dim::Dim(const string& DimStr) : rel1(), rel2(), abs1(), abs2()
@@ -115,7 +139,7 @@ void XGUI::FController::Refresh(ViewHandle* View, sol::optional<sol::table> Data
 	Controller = FnResult;
 }
 
-unique_ptr<XGUI::FController> XGUI::FController::Load(const string& ControllerFilepath, ViewHandle* View, sol::table Data)
+unique_ptr<XGUI::FController> XGUI::FController::Load(const string& ControllerFilepath, ViewHandle* View, sol::table Data, sol::table Props)
 {
 	lua_State* L = LuaLoader::Only().GetLuaState();
 	sol::state_view lua(L);
@@ -137,7 +161,7 @@ unique_ptr<XGUI::FController> XGUI::FController::Load(const string& ControllerFi
 
 	// seed data is passed in, gives the controller a chance to read or
 	// reject it. may be nil
-	sol::protected_function_result FnResult = Factory(View, Data);
+	sol::protected_function_result FnResult = Factory(View, Data, Props);
 	if (!FnResult.valid())
 	{
 		sol::error e = FnResult;

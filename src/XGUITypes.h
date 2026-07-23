@@ -37,13 +37,11 @@ namespace XGUI
 	struct Color
 	{
 		unsigned char r, g, b, a;
-		Color() : r(), g(), b(), a() {}
-		Color(unsigned char r, unsigned char g, unsigned char b, unsigned char a) : r(r), g(g), b(b), a(a) {}
-		Color(const string& ColorStr);
-		SDL_Color ToColor() const noexcept
-		{
-			return { r,g,b,a };
-		}
+		string ColorKey;
+		Color() : r(), g(), b(), a(), ColorKey() {}
+		Color(unsigned char r, unsigned char g, unsigned char b, unsigned char a) : r(r), g(g), b(b), a(a), ColorKey() {}
+		Color(const string& ColorKey);
+		SDL_Color ToColor() const;
 	};
 
 	enum class ETextAlignment { Left, Center, Right };
@@ -53,10 +51,10 @@ namespace XGUI
 	/// </summary>
 	struct FWidget
 	{
-		Color BackgroundColor;
-		Color BorderColor;
+		SDL_Color BackgroundColor;
+		SDL_Color BorderColor;
 		int BorderSize;
-		Color Color;
+		SDL_Color Color;
 
 		Dim Position;
 		Dim Size;
@@ -73,9 +71,9 @@ namespace XGUI
 
 		FWidget() :
 			bVisible(true),
-			BackgroundColor({ 0,0,0,0 }),
-			BorderColor({ 0,0,0,0 }),
-			Color({ 0,0,0,0 }),
+			BackgroundColor(SDL_Color{ 0,0,0,0 }),
+			BorderColor(SDL_Color{ 0,0,0,0 }),
+			Color(SDL_Color{ 0,0,0,0 }),
 			BorderSize(0),
 			Position({ 0,0,0,0 }),
 			Size({ 1,1,0,0 }),
@@ -140,9 +138,13 @@ namespace XGUI
 					{
 						Res = Res.as<sol::table>()[stoi(P)];
 					}
-					else
+					else if (!P.empty())
 					{
 						Res = Res.as<sol::table>()[P];
+					}
+					else
+					{
+						throw XGUI::error("P was empty. FullKey so far: " + FullKey);
 					}
 					if (bLeaf)
 					{
@@ -161,10 +163,12 @@ namespace XGUI
 
 				if (UString::IsInt(P))
 				{
+					if (!Res.is<sol::table>()) throw XGUI::error("Expected table. It was not");
 					Res = Res.as<sol::table>()[stoi(P)];
 				}
 				else
 				{
+					if (!Res.is<sol::table>()) throw XGUI::error("Expected table. It was not");
 					Res = Res.as<sol::table>()[P];
 				}
 			}
@@ -218,10 +222,6 @@ namespace XGUI
 			{
 				return Res.as<T>();
 			}
-			else if constexpr (std::is_same_v<T, sol::optional<sol::userdata>>)
-			{
-				return T();
-			}
 			else
 			{
 				SDL_LogError(0, "Res is not a %s!", typeid(T).name());
@@ -263,7 +263,7 @@ namespace XGUI
 		sol::table Controller;
 		// do some re-seating logic here?
 		void Refresh(class ViewHandle* View, sol::optional<sol::table> Data);
-		static unique_ptr<FController> Load(const string& ControllerFilepath, class ViewHandle* View, sol::table Data);
+		static unique_ptr<FController> Load(const string& ControllerFilepath, class ViewHandle* View, sol::table Data, sol::table Props);
 	};
 
 	const inline string AnonymousScope = "$";
@@ -349,6 +349,7 @@ namespace XGUI
 		bool IsFilthy() const noexcept { return bFilthy; }
 
 		friend class GUI;
+		friend class GUILoader;
 
 	private:
 		/// <summary>
@@ -430,64 +431,6 @@ namespace XGUI
 			DimTable.get_or(4, 0),
 		};
 	}
-
-	/// <summary>
-	/// Converts a Color to a table
-	/// </summary>
-	/// <param name="L">the lua state</param>
-	/// <param name="Color">the C++ Color object</param>
-	/// <returns>num values pushed onto the lua stack</returns>
-	inline int sol_lua_push(sol::types<Color>, lua_State* L, const Color& Color)
-	{
-		sol::state_view lua(L);
-		sol::table ColorTable = lua.create_table(4, 0);
-		ColorTable.add(Color.r);
-		ColorTable.add(Color.g);
-		ColorTable.add(Color.b);
-		ColorTable.add(Color.a);
-
-		return sol::stack::push(L, ColorTable);
-	}
-
-	/// <summary>
-	/// Returns true if given table looks like a Color.
-	/// 
-	/// note - never push or pop inside a `check`, checks must be
-	/// non-mutating and stack-neutral
-	/// </summary>
-	/// <typeparam name="Handler"></typeparam>
-	/// <param name="L">the lua state</param>
-	/// <param name="index">position on the stack</param>
-	/// <param name="handler">a callable for error handling, forward to let sol2 do the heavy lifting</param>
-	/// <param name="tracking">a "bookkeeping" object. you need it or bad things happen is all i really undersood here</param>
-	/// <returns>true if the given value at Index looks like a Color</returns>
-	template <typename Handler>
-	inline bool sol_lua_check(sol::types<Color>, lua_State* L, int index,
-		Handler&& handler, sol::stack::record& tracking)
-	{
-		int absidx = lua_absindex(L, index); // normalize the index, since we could get negative ones
-		bool ok = sol::stack::check<sol::table>(L, absidx, std::forward<Handler>(handler));
-		tracking.use(1);
-		return ok;
-	}
-
-	/// <summary>
-	/// Translate a table into a Color
-	/// </summary>
-	/// <param name="L">the lua state</param>
-	/// <param name="index">stack index</param>
-	/// <param name="tracking">see sol_lua_check, where I am just as confused. but it's important!</param>
-	/// <returns>a C++ Color object, possibly with defaults</returns>
-	inline Color sol_lua_get(sol::types<Color>, lua_State* L, int index, sol::stack::record& tracking)
-	{
-		sol::table ColorTable = sol::stack::get<sol::table>(L, lua_absindex(L, index), tracking);
-		return Color{
-			(unsigned char)ColorTable.get_or(1, 0),
-			(unsigned char)ColorTable.get_or(2, 0),
-			(unsigned char)ColorTable.get_or(3, 0),
-			(unsigned char)ColorTable.get_or(4, 0),
-		};
-	}
 }
 
 /// <summary>
@@ -495,14 +438,6 @@ namespace XGUI
 /// instead of userdata
 /// </summary>
 template <> struct sol::lua_type_of<XGUI::Dim>
-: std::integral_constant<sol::type, sol::type::table>
-{};
-
-/// <summary>
-/// Used to inform sol that it should treat XGUI::Color as a Lua table
-/// instead of userdata
-/// </summary>
-template <> struct sol::lua_type_of<XGUI::Color>
 : std::integral_constant<sol::type, sol::type::table>
 {};
 

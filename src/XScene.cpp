@@ -66,6 +66,17 @@ void XScene::Update(const TickArgs& Args)
 				Notif::ToastError("Failed to reload. Check logs");
 				bIsErrored = true;
 			}
+			catch (const sol::error& e)
+			{
+				SDL_LogError(0, "Failed to reload: %s", e.what());
+				Notif::ToastError("Failed to reload. Check logs");
+				bIsErrored = true;
+			}
+			catch (...) {
+				SDL_LogError(0, "Failed and I don't know why");
+				Notif::ToastError("Fatal unknown error. Check logs");
+				bIsErrored = true;
+			}
 		}
 
 		if (!bIsErrored)
