@@ -71,11 +71,11 @@ unique_ptr<GUI> GUILoader::CreateGUI(const sol::table& Props) const
 
 		shared_ptr<Element> ParentWidget = make_shared<Element>("parent", make_unique<FWidget>());
 		G->GetRoot()->AddChild(ParentWidget);
-		LoadView(ParentWidget, View.get(), Filepath, sol::lua_nil, "");
+		LoadView(ParentWidget, View.get(), Filepath, sol::lua_nil, "", sol::lua_nil);
 		RecalculatePaintOrder(*G);
 
 		auto End = Time::GetCurrentTimeMillis();
-		SDL_Log("Load took %dms", (int) (End - Start));
+		SDL_Log("Load took %dms", (int)(End - Start));
 
 		return G;
 	}
@@ -97,9 +97,11 @@ vector<string> XGUI::GUILoader::StaleFilepaths() const
 	vector<string> Result;
 	for (auto& fp : Filepaths)
 	{
-		if (FileWatchers.find(fp) != FileWatchers.end())
+		if (auto It = FileWatchers.find(fp); It != FileWatchers.end())
 		{
-			auto LastWriteTime = FileWatchers.at(fp)->LastWriteTime;
+			if (It->second.empty()) continue;
+
+			auto LastWriteTime = FileWatchers.at(fp)[0]->LastWriteTime;
 			if (DidFileChange(fp, LastWriteTime))
 			{
 				Result.push_back(fp);
@@ -114,36 +116,57 @@ void XGUI::GUILoader::Reload(GUI& G, const vector<string>& FilepathsToReload)
 	auto Start = Time::GetCurrentTimeMillis();
 	for (auto& fp : FilepathsToReload)
 	{
-		unique_ptr<FElementTracker>& FET = FileWatchers[fp];
-		FET->LastWriteTime = filesystem::last_write_time(fp); // reset time after reload
-
 		auto It = FileWatchers.find(fp);
 		if (It != FileWatchers.end())
 		{
-			weak_ptr<Element> Root = FileWatchers[fp]->Root;
-			if (auto RootPtr = Root.lock())
+			vector<unique_ptr<FElementTracker>> Iter = move(It->second);
+			FileWatchers.erase(It);
+			if (auto Fpit = Filepaths.find(fp); Fpit != Filepaths.end()) Filepaths.erase(Fpit);
+
+			for (auto& FET : Iter)
 			{
-				RootPtr->Children.clear(); // remove childrens
-				auto Parent = RootPtr->GetParent();
+				FET->LastWriteTime = filesystem::last_write_time(fp); // reset time after reload
 
-				if (Parent && !FET->DataIndex.empty())
+				if (auto Root = FET->Root.lock())
 				{
-					// re-pull data
-					auto Data = Parent->GetView()->FindInModel<sol::table>(FET->DataIndex);
-					LoadView(RootPtr, Parent->GetView(), FET->RootFilepath, Data, FET->DataIndex);
-					RootPtr->GetView()->SetDataResolver(Parent->GetView(), FET->DataIndex);
-				}
-				else if (Parent)
-				{
-					LoadView(RootPtr, Parent->GetView(), FET->RootFilepath, sol::lua_nil, FET->DataIndex);
-				}
+					Root->Children.clear(); // remove childrens
+					auto Parent = Root->GetParent();
 
-				RootPtr->GetView()->SetDirty(true, true);
+					if (Parent && !FET->DataIndex.empty())
+					{
+						// re-pull data
+						auto Data = Parent->GetView()->FindInModel<sol::table>(FET->DataIndex);
+						LoadView(Root, Parent->GetView(), FET->RootFilepath, Data, FET->DataIndex, FET->Props);
+						Root->GetView()->SetDataResolver(Parent->GetView(), FET->DataIndex);
+						Root->GetView()->Scopes["$super"] = Parent->GetView()->Scopes[AnonymousScope];
+					}
+					else if (Parent)
+					{
+						LoadView(Root, Parent->GetView(), FET->RootFilepath, sol::lua_nil, FET->DataIndex, FET->Props);
+						Root->GetView()->Scopes["$super"] = Parent->GetView()->Scopes[AnonymousScope];
+					}
+					else
+					{
+						LoadView(Root, nullptr, FET->RootFilepath, sol::lua_nil, FET->DataIndex, FET->Props);
+					}
+
+					Root->GetView()->SetDirty(true, true);
+				}
 			}
+			Iter.clear();
 		}
 	}
+
+	for (auto& [k, v] : FileWatchers)
+	{
+		// or we could do it the right way and update FET to have a list of Roots/seed data
+		erase_if(v, [](const unique_ptr<FElementTracker>& t) {
+			return t->Root.expired();
+			});
+	}
+
 	auto End = Time::GetCurrentTimeMillis();
-	SDL_Log("Reload took %dms", (int) (End - Start));
+	SDL_Log("Reload took %dms", (int)(End - Start));
 
 	RecalculatePaintOrder(G);
 
@@ -151,11 +174,12 @@ void XGUI::GUILoader::Reload(GUI& G, const vector<string>& FilepathsToReload)
 }
 
 void XGUI::GUILoader::LoadView(
-	shared_ptr<Element> RootElement, 
+	shared_ptr<Element> RootElement,
 	const ViewHandle* ParentView,
 	const string Filepath,
-	sol::table SeedData,
-	const string DataIndex
+	sol::table SeedData, // todo - AND the path to recalculate it...
+	const string DataIndex,
+	sol::table Props
 ) const
 {
 	pugi::xml_document XDoc;
@@ -181,7 +205,7 @@ void XGUI::GUILoader::LoadView(
 	{
 		Inherited = ParentView->GetScopeContext();
 	}
-	
+
 	auto View = make_shared<ViewHandle>("$" + ScopeName, Inherited);
 
 	if (!KeyHandlerName.empty())
@@ -192,10 +216,19 @@ void XGUI::GUILoader::LoadView(
 
 	// store reconstruction data for hot reloading
 	auto LastWriteTime = filesystem::last_write_time(Filepath);
-	const_cast<GUILoader*>(this)->Filepaths.insert(Filepath);
-	// todo - storing the SeedData instead of a model resolver means auto-reload resolves to stale data
-	const_cast<GUILoader*>(this)->FileWatchers[Filepath] = make_unique<FElementTracker>(
-		Filepath, LastWriteTime, SeedData, DataIndex, RootElement);
+	Filepaths.insert(Filepath);
+	if (auto It = FileWatchers.find(Filepath); It == FileWatchers.end())
+	{
+		FileWatchers.emplace(Filepath, vector<unique_ptr<FElementTracker>>());
+	}
+	else
+	{
+		auto& vec = FileWatchers[Filepath];
+		erase_if(vec, [&](const unique_ptr<FElementTracker>& t) {
+			return !t->Root.owner_before(RootElement) && !RootElement.owner_before(t->Root);
+			});
+	}
+	FileWatchers[Filepath].push_back(make_unique<FElementTracker>(Filepath, LastWriteTime, SeedData, DataIndex, Props, RootElement));
 
 	// load the controller if it exists
 	// and establish a View
@@ -212,12 +245,22 @@ void XGUI::GUILoader::LoadView(
 		// and it makes the reloading so. much. easier.
 
 		string ControllerFilepath = Asset->Filepath;
-		View->SetController(FController::Load(ControllerFilepath, View.get(), SeedData));
+		View->SetController(FController::Load(ControllerFilepath, View.get(), SeedData, Props));
 
 		auto LastWriteTime = filesystem::last_write_time(ControllerFilepath);
-		const_cast<GUILoader*>(this)->Filepaths.insert(ControllerFilepath);
-		const_cast<GUILoader*>(this)->FileWatchers[ControllerFilepath] = make_unique<FElementTracker>(
-			Filepath, LastWriteTime, SeedData, DataIndex, RootElement);
+		Filepaths.insert(ControllerFilepath);
+		if (auto It = FileWatchers.find(ControllerFilepath); It == FileWatchers.end())
+		{
+			FileWatchers.emplace(ControllerFilepath, vector<unique_ptr<FElementTracker>>());
+		}
+		else
+		{
+			auto& vec = FileWatchers[ControllerFilepath];
+			erase_if(vec, [&](const unique_ptr<FElementTracker>& t) {
+				return !t->Root.owner_before(RootElement) && !RootElement.owner_before(t->Root);
+				});
+		}
+		FileWatchers[ControllerFilepath].push_back(make_unique<FElementTracker>(Filepath, LastWriteTime, SeedData, DataIndex, Props, RootElement));
 	}
 	else if (SeedData != sol::lua_nil) // no controller, but has seed data
 	{
@@ -229,7 +272,7 @@ void XGUI::GUILoader::LoadView(
 	// load the childrens
 	for (auto Child : RootNode)
 	{
-		auto El = AddChildElement(RootElement.get(), Child, "", "");
+		auto El = AddChildElement(RootElement.get(), Child, "", "", Props);
 		if (El)
 		{
 			RootElement->AddChild(move(El));
@@ -237,7 +280,7 @@ void XGUI::GUILoader::LoadView(
 	}
 }
 
-shared_ptr<Element> XGUI::GUILoader::LoadComponent(Element* Parent, const string& Filepath, const string DataIndex, const string Id, const string ScopePrefix) const
+shared_ptr<Element> XGUI::GUILoader::LoadComponent(Element* Parent, const string& Filepath, const string DataIndex, const string Id, const string ScopePrefix, sol::table Props) const
 {
 	auto El = make_shared<Element>(Id, make_unique<FWidget>());
 
@@ -273,7 +316,7 @@ shared_ptr<Element> XGUI::GUILoader::LoadComponent(Element* Parent, const string
 		}
 	}
 
-	LoadView(El, Parent->GetView(), Filepath, Data, ChildDataIndex);
+	LoadView(El, Parent->GetView(), Filepath, Data, ChildDataIndex, Props);
 	El->GetView()->SetDataResolver(Parent->GetView(), ChildDataIndex);
 	return El;
 }
@@ -282,7 +325,8 @@ shared_ptr<Element> GUILoader::AddChildElement(
 	Element* Parent,
 	pugi::xml_node Node,
 	const string IdOverride,
-	const string& ScopePrefix) const
+	const string& ScopePrefix,
+	sol::table Props) const
 {
 	if (!Parent || !Node)
 	{
@@ -315,9 +359,17 @@ shared_ptr<Element> GUILoader::AddChildElement(
 		string& Filepath = Asset->Filepath;
 		string DataIndex = Node.attribute("data").value();
 
-		auto El = LoadComponent(Parent, Filepath, DataIndex, Id, ScopePrefix);
+		auto El = LoadComponent(Parent, Filepath, DataIndex, Id, ScopePrefix, Props);
+		// set up the Super Scope because components don't create their own distinct views
+		// we'll tap the attributes ON the <Component> and stuff them into the element
+		// which can pull data from the container, so the component looks like it's part of
+		// both views
+		string SuperScope = "$super";
+		El->GetView()->Scopes[SuperScope] = Parent->GetView()->Scopes[AnonymousScope];
 		string SizeStr = Node.attribute("size").value();
 		string PositionStr = Node.attribute("position").value();
+		string VisibleStr = Node.attribute("visible").value();
+
 		if (!SizeStr.empty())
 		{
 			El->SetSize(Dim(SizeStr));
@@ -325,6 +377,18 @@ shared_ptr<Element> GUILoader::AddChildElement(
 		if (!PositionStr.empty())
 		{
 			El->SetPosition(Dim(PositionStr));
+		}
+		if (!VisibleStr.empty())
+		{
+			string visibleStr = WithScopePrefix(SuperScope, VisibleStr);
+			if (!ContainsBindingExpression(visibleStr))
+			{
+				El->SetVisible(visibleStr != "false");
+			}
+			else
+			{
+				El->SetVisible(ScalarRuntimeBinding<bool>::FromExpression(visibleStr, &FWidget::bVisible));
+			}
 		}
 		return El;
 	}
@@ -374,18 +438,18 @@ shared_ptr<Element> GUILoader::GetPanel(Element* Parent, pugi::xml_node& Node, c
 			DataIndex = WithScopePrefix(ScopePrefix, TooltipData);
 		}
 
-		auto Tooltip = LoadComponent(WNode.get(), TooltipFilepath, DataIndex, WNode->GetId() + "#tooltip", ScopePrefix);
+		auto Tooltip = LoadComponent(WNode.get(), TooltipFilepath, DataIndex, WNode->GetId() + "#tooltip", ScopePrefix, sol::lua_nil);
 		// we don't addChild because we don't want the tooltip actually mounted
 		// but it needs a parent to compare its size and position to
 		Tooltip->Parent = WNode.get();
 		WNode->Tooltip = Tooltip;
-		Tooltip->SetPosition(Dim{1,0,8,0});
+		Tooltip->SetPosition(Dim{ 1,0,8,0 });
 	}
 
 	for (auto Child : Node)
 	{
 		string Id = Child.attribute("id").value();
-		auto El = AddChildElement(WNodePtr, Child, Id, ScopePrefix);
+		auto El = AddChildElement(WNodePtr, Child, Id, ScopePrefix, sol::lua_nil);
 		if (El)
 			WNode->AddChild(move(El));
 	}
@@ -428,6 +492,10 @@ shared_ptr<Element> GUILoader::AddGridLayout(Element* Parent, pugi::xml_node& No
 				// $.dataCollection.1.childDataCollection.1
 				CollectionScopeName = format("{}.{}.{}", ScopePrefix, DataCollection.substr(1, DataCollection.size() - 2), i);
 			}
+			else if (DataCollection == "{$.}") // self-referencing collection
+			{
+				CollectionScopeName = format("$.{}", i);
+			}
 			else if (DataCollection.size() >= 3)
 			{
 				CollectionScopeName = format("{}.{}", DataCollection.substr(1, DataCollection.size() - 2), i);
@@ -442,13 +510,16 @@ shared_ptr<Element> GUILoader::AddGridLayout(Element* Parent, pugi::xml_node& No
 			}
 
 			string ChildId = format("{}#{}", id, i);
-			auto El = AddChildElement(Parent, Node.first_child(), ChildId, CollectionScopeName);
+			sol::state_view lua(LuaLoader::Only().GetLuaState());
+			sol::table CellProps = lua.create_table_with("index", i);
+			auto El = AddChildElement(Parent, Node.first_child(), ChildId, CollectionScopeName, CellProps);
 			if (El->DataIndex.empty())
 			{
 				El->SetDataIndex(CollectionScopeName);
 			}
 			El->SetSize(CellSize);
 			El->SetPosition(Dim{ c * CellSize.rel1, r * CellSize.rel2, c * (CellSize.abs1 + Gutter.first), r * (CellSize.abs2 + Gutter.second) });
+
 			Parent->AddChild(move(El));
 		}
 	}
@@ -544,6 +615,12 @@ shared_ptr<Element> XWidget::GetElement(const string& IdOverride, const string& 
 		OnKeyPressed(), OnFocus(), OnBlur()
 		});
 	Node->SetModal(Modal());
+
+	if (Node->IsModal() && !Node->GetInputHandlers().OnBlur.has_value())
+	{
+		//SDL_LogError(0, "A modal exists but has no blur. The modal will block close by esc, which is probably not intentional");
+		// Surprisingly, this has its uses, see the kittypacks
+	}
 
 	string texture = Texture(ScopePrefix);
 	if (!ContainsBindingExpression(texture))

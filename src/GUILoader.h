@@ -13,6 +13,7 @@ namespace XGUI
 		filesystem::file_time_type LastWriteTime;
 		sol::table SeedData;
 		string DataIndex;
+		sol::table Props;
 		weak_ptr<Element> Root;
 	};
 
@@ -38,15 +39,15 @@ namespace XGUI
 		/// <summary>
 		/// for iterating and testing if a filepath changed
 		/// </summary>
-		set<string> Filepaths;
+		mutable set<string> Filepaths;
 		/// <summary>
 		/// stores last write time and other data to reconstruct an element
 		/// </summary>
-		unordered_map<string, unique_ptr<FElementTracker>> FileWatchers;
+		mutable unordered_map<string, vector<unique_ptr<FElementTracker>>> FileWatchers;
 
-		void LoadView(shared_ptr<Element> RootElement, const ViewHandle* ParentView, const string Filepath, sol::table SeedData, const string ScopePrefix) const;
-		shared_ptr<Element> LoadComponent(Element* Parent, const string& Filepath, const string DataIndex, const string Id, const string ScopePrefix) const;
-		shared_ptr<Element> AddChildElement(Element* Parent, pugi::xml_node Node, const string IdOverride, const string& ScopePrefix) const;
+		void LoadView(shared_ptr<Element> RootElement, const ViewHandle* ParentView, const string Filepath, sol::table SeedData, const string ScopePrefix, sol::table Props) const;
+		shared_ptr<Element> LoadComponent(Element* Parent, const string& Filepath, const string DataIndex, const string Id, const string ScopePrefix, sol::table Props) const;
+		shared_ptr<Element> AddChildElement(Element* Parent, pugi::xml_node Node, const string IdOverride, const string& ScopePrefix, sol::table Props) const;
 
 		shared_ptr<Element> GetPanel(Element* Parent, pugi::xml_node& Node, const string& IdOverride, const string& ScopePrefix) const;
 		shared_ptr<Element> GetText(Element* Parent, pugi::xml_node& Node, const string& IdOverride, const string& ScopePrefix) const;

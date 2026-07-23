@@ -215,9 +215,13 @@ namespace XGUI
 							{
 								Res = Res.as<sol::table>()[stoi(P)];
 							}
-							else
+							else if (!P.empty())
 							{
 								Res = Res.as<sol::table>()[P];
+							}
+							else
+							{
+								throw XGUI::error("P was empty. FullKey so far: " + FullKey);
 							}
 							Scope->ObjectCache.emplace(FullKey, Res);
 						}
@@ -243,7 +247,7 @@ namespace XGUI
 
 						continue;
 					}
-					
+
 
 					if (UString::IsInt(P))
 					{
@@ -454,7 +458,8 @@ namespace XGUI
 			Member(Member),
 			StringTemplate(),
 			BindingResolvers()
-		{}
+		{
+		}
 	};
 
 	/// <summary>
@@ -528,7 +533,8 @@ namespace XGUI
 			AbsX(nullptr),
 			AbsY(nullptr),
 			FullResolver(nullptr)
-		{}
+		{
+		}
 
 		static unique_ptr<DimRuntimeBinding> FromPartialExpression(const string& Expression, Dim FWidget::* Member)
 		{
@@ -665,7 +671,7 @@ namespace XGUI
 		/// <param name="Expression"></param>
 		/// <param name="Member"></param>
 		/// <returns></returns>
-		static unique_ptr<ColorRuntimeBinding> FromExpression(const string& Expression, Color FWidget::* Member)
+		static unique_ptr<ColorRuntimeBinding> FromExpression(const string& Expression, SDL_Color FWidget::* Member)
 		{
 			// if it has commas, it must be partially supplied with bindings (static or runtime)
 			if (Expression.find(',') != string::npos)
@@ -682,11 +688,13 @@ namespace XGUI
 		{
 			if (FullResolver)
 			{
-				Widget.*Member = FullResolver->Resolve(Context);
+				string ColorKey = FullResolver->Resolve(Context);
+				XGUI::Color C(ColorKey);
+				Widget.*Member = C.ToColor();
 			}
 			else if (r && g && b && a)
 			{
-				Widget.*Member = Color{
+				Widget.*Member = SDL_Color{
 					r->Resolve(Context),
 					g->Resolve(Context),
 					b->Resolve(Context),
@@ -700,13 +708,13 @@ namespace XGUI
 		}
 
 	private:
-		Color FWidget::* Member;
+		SDL_Color FWidget::* Member;
 
 		unique_ptr<IBindingResolver<unsigned char>> r;
 		unique_ptr<IBindingResolver<unsigned char>> g;
 		unique_ptr<IBindingResolver<unsigned char>> b;
 		unique_ptr<IBindingResolver<unsigned char>> a;
-		unique_ptr<IBindingResolver<Color>> FullResolver;
+		unique_ptr<IBindingResolver<string>> FullResolver;
 
 		/// <summary>
 		/// the expression will implicitly tell us whether we need to parse a string into a Color directly
@@ -717,16 +725,17 @@ namespace XGUI
 		/// </summary>
 		/// <param name="Expression"></param>
 		/// <param name="Member"></param>
-		ColorRuntimeBinding(Color FWidget::* Member) :
+		ColorRuntimeBinding(SDL_Color FWidget::* Member) :
 			Member(Member),
 			r(nullptr),
 			g(nullptr),
 			b(nullptr),
 			a(nullptr),
 			FullResolver(nullptr)
-		{}
+		{
+		}
 
-		static unique_ptr<ColorRuntimeBinding> FromPartialExpression(const string& Expression, Color FWidget::* Member)
+		static unique_ptr<ColorRuntimeBinding> FromPartialExpression(const string& Expression, SDL_Color FWidget::* Member)
 		{
 			using namespace UString;
 			auto Parts = Split(Expression);
@@ -832,7 +841,7 @@ namespace XGUI
 			return Res;
 		}
 
-		static unique_ptr<ColorRuntimeBinding> FromFullExpression(const string& Expression, Color FWidget::* Member)
+		static unique_ptr<ColorRuntimeBinding> FromFullExpression(const string& Expression, SDL_Color FWidget::* Member)
 		{
 			if (!IsSingleParameterizedString(Expression))
 			{
@@ -847,7 +856,7 @@ namespace XGUI
 				SDL_LogError(0, "Invalid color expression: '%s'", Expression.c_str());
 				return nullptr;
 			}
-			Result->FullResolver = make_unique<DynamicBindingResolver<Color>>(move(Lookups[0]));
+			Result->FullResolver = make_unique<DynamicBindingResolver<string>>(move(Lookups[0]));
 			return Result;
 		}
 	};
